@@ -34,6 +34,10 @@ grep -q "BEGIN CERTIFICATE" "$TMPCA" || { echo "error: not a certificate — abo
 mv "$TMPCA" "$LOCAL_CA"
 chmod 644 "$LOCAL_CA"
 
+echo "== CA identity — VERIFY this fingerprint before trusting =="
+openssl x509 -in "$LOCAL_CA" -noout -sha256 -fingerprint -subject -dates | sed 's/^/   /'
+echo "=============================================================="
+
 # Brave/Chromium (user NSS database): replace any previous entry, idempotent.
 if command -v certutil >/dev/null 2>&1; then
   mkdir -p "$HOME/.pki/nssdb"
