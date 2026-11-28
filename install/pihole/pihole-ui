@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# pihole-ui — open the Pi-hole admin dashboard in the browser over an SSH
+# tunnel. The Pi-hole webserver stays bound to 127.0.0.1 on the Pi; the tunnel
+# binds 127.0.0.1 on this machine only (never exposed to the LAN).
+#
+#   pihole-ui            open the dashboard (reuses an existing tunnel)
+#   pihole-ui --status   show tunnel state
+#   pihole-ui --close    close the tunnel
+#
+# Tunnel lifecycle uses a per-user SSH ControlMaster socket (no duplicates,
+# clean shutdown); the socket lives in $XDG_RUNTIME_DIR and disappears at
+# logout. No root needed.
+set -euo pipefail
+
+CONF=/etc/pihole-dns.conf
+[ -f "$CONF" ] && . "$CONF"
+SSH_HOST="${SSH_HOST:-raspi}"
+LOCAL_PORT="${PIHOLE_UI_PORT:-8080}" # published on the Pi as 127.0.0.1:8080→80
+CTL="${XDG_RUNTIME_DIR:-/tmp}/pihole-ui-${UID}.ctl"
+
+case "${1:-}" in
+--status)
+  if [ -S "$CTL" ] && ssh -S "$CTL" -O check "$SSH_HOST" >/dev/null 2>&1; then
+    echo "tunnel active → http://127.0.0.1:$LOCAL_PORT/admin"
+  else
+    echo "no tunnel"
+  fi
+  exit 0
+  ;;
+--close)
+  if [ -S "$CTL" ]; then
+    ssh -S "$CTL" -O exit "$SSH_HOST" >/dev/null 2>&1 || true
+  fi
+  echo "tunnel closed"
+  exit 0
+  ;;
+esac
+
+ssh_alive() { ssh -o BatchMode=yes -o ConnectTimeout=5 "$SSH_HOST" true 2>/dev/null; }
+
+# Reuse an existing tunnel when its control socket is alive.
+if [ -S "$CTL" ] && ssh -S "$CTL" -O check "$SSH_HOST" >/dev/null 2>&1; then
+  echo "reusing existing tunnel"
+else
+  if ! ssh_alive; then
+    echo "error: cannot reach $SSH_HOST over SSH" >&2
+    echo "hint: try 'ssh $SSH_HOST'" >&2
+    exit 1
+  fi
+  # Confirm the dashboard answers on the Pi before touching this machine.
+  ssh -o BatchMode=yes "$SSH_HOST" \
+    "curl -fsS -o /dev/null --max-time 5 http://127.0.0.1:$LOCAL_PORT/admin" 2>/dev/null \
+    || { echo "error: Pi-hole dashboard not answering on the Pi at 127.0.0.1:$LOCAL_PORT" >&2
+         echo "hint: run pihole-status on the Pi side to check the container" >&2
+         exit 1; }
+  # -f: background, -N: no remote command, -M/-S: ControlMaster socket.
+  # ExitOnForwardFailure makes a port conflict a hard error instead of a
+  # silent half-open tunnel.
+  ssh -f -N -M -S "$CTL" -o ExitOnForwardFailure=yes -o BatchMode=yes \
+    -L "127.0.0.1:$LOCAL_PORT:127.0.0.1:$LOCAL_PORT" "$SSH_HOST" \
+    || { echo "error: could not establish the tunnel (is $LOCAL_PORT already in use?)" >&2; exit 1; }
+  sleep 1
+fi
+
+URL="http://127.0.0.1:$LOCAL_PORT/admin"
+if ! curl -fsS -o /dev/null --max-time 5 "$URL"; then
+  echo "error: dashboard not reachable through the tunnel at $URL" >&2
+  echo "hint: 'pihole-ui --close' then retry" >&2
+  exit 1
+fi
+
+echo "opening $URL"
+if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+  xdg-open "$URL" >/dev/null 2>&1 \
+    || omarchy launch browser "$URL" >/dev/null 2>&1 \
+    || { echo "browser failed to start — open manually: $URL"; exit 0; }
+else
+  echo "no graphical session detected — open manually: $URL"
+fi
