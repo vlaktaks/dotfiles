@@ -21,6 +21,14 @@ SSH_HOST="${SSH_HOST:-raspi}"
 LOCAL_PORT="${PIHOLE_UI_PORT:-18080}"
 LOCAL_CA_DIR="$HOME/.local/share/pihole"
 LOCAL_CA="$LOCAL_CA_DIR/ca.crt"
+PIN_FILE="$LOCAL_CA_DIR/ca.pin"
+
+PIN_ARG=""
+case "${1:-}" in
+  --pin) PIN_ARG="${2:-}"; [ -n "$PIN_ARG" ] || { echo "usage: pihole-trust [--pin <sha256>]" >&2; exit 1; } ;;
+  "") ;;
+  *) echo "usage: pihole-trust [--pin <sha256>]" >&2; exit 1 ;;
+esac
 
 OK_NSS=0; OK_SYSTEM=0
 
@@ -37,6 +45,35 @@ chmod 644 "$LOCAL_CA"
 echo "== CA identity — VERIFY this fingerprint before trusting =="
 openssl x509 -in "$LOCAL_CA" -noout -sha256 -fingerprint -subject -dates | sed 's/^/   /'
 echo "=============================================================="
+
+# Fingerprint pinning: installs are refused unless the fetched CA matches the
+# admin-approved pin (recorded at first approval) — a rotated/rogue CA cannot
+# be silently substituted later.
+FP="$(openssl x509 -in "$LOCAL_CA" -noout -sha256 -fingerprint 2>/dev/null | awk -F= '/Fingerprint=/{print $2; exit}' | tr -d ' :')"
+if [ -n "$PIN_ARG" ]; then
+  if [ "$PIN_ARG" != "$FP" ]; then
+    echo "error: CA fingerprint mismatch — refusing to install" >&2
+    echo "       fetched: $FP" >&2
+    echo "       given:   $PIN_ARG" >&2
+    exit 1
+  fi
+  mkdir -p "$LOCAL_CA_DIR"
+  printf '%s\n' "$FP" > "$PIN_FILE"
+  chmod 600 "$PIN_FILE"
+  echo "fingerprint verified and pinned ($FP)"
+elif [ -f "$PIN_FILE" ]; then
+  STORED="$(cat "$PIN_FILE")"
+  if [ "$STORED" != "$FP" ]; then
+    echo "error: CA changed since it was pinned (stored $STORED, fetched $FP)" >&2
+    echo "       refusing to install — verify with the Pi admin before re-pinning" >&2
+    exit 1
+  fi
+  echo "fingerprint matches the stored pin ($FP)"
+else
+  echo "no pin stored — nothing installed yet." >&2
+  echo "verify the fingerprint above, then run:  pihole-trust --pin <sha256>" >&2
+  exit 0
+fi
 
 # Brave/Chromium (user NSS database): replace any previous entry, idempotent.
 if command -v certutil >/dev/null 2>&1; then
