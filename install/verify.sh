@@ -351,6 +351,9 @@ if [[ -f /etc/pihole-dns.conf ]]; then
   else
     failmsg "/etc/pihole-dns.conf does not source cleanly (quoting bug?)"
   fi
+  grep -q '^PIHOLE_UI_PORT=' /etc/pihole-dns.conf \
+    && pass "PIHOLE_UI_PORT set (local dashboard tunnel port)" \
+    || warnmsg "PIHOLE_UI_PORT missing from /etc/pihole-dns.conf — re-run install/pihole.sh"
 else
   warnmsg "/etc/pihole-dns.conf missing"
 fi

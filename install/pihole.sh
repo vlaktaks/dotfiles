@@ -49,11 +49,21 @@ SSH_HOST="$PIHOLE_SSH_HOST"
 WIRED_CONN="$PIHOLE_WIRED_CONN"
 WIRED_IFACE="$PIHOLE_WIRED_IFACE"
 VPN_LINK="$PIHOLE_VPN_LINK"
+# Local side of the dashboard tunnel. The Pi keeps its own 127.0.0.1:8080.
+# 18080 (not 8080): local 8080 is used by another service on this machine.
+PIHOLE_UI_PORT="18080"
 EOF
   sudo chmod 644 /etc/pihole-dns.conf
   ok "wrote /etc/pihole-dns.conf"
 else
   ok "/etc/pihole-dns.conf already exists (left untouched)"
+  if ! grep -q '^PIHOLE_UI_PORT=' /etc/pihole-dns.conf; then
+    sudo tee -a /etc/pihole-dns.conf >/dev/null <<'EOF'
+# Local side of the dashboard tunnel (the Pi keeps its own 127.0.0.1:8080).
+PIHOLE_UI_PORT="18080"
+EOF
+    ok "appended PIHOLE_UI_PORT=18080 to /etc/pihole-dns.conf"
+  fi
 fi
 
 # Guard timer (user unit): rollback + VPN-drift protection, no root needed.

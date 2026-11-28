@@ -84,8 +84,10 @@ printf 'enabled_at=%s\n' "$(date -Is)" > "$STATE"
 systemctl --user enable --now pihole-dns-guard.timer >/dev/null 2>&1 || true
 
 PIHOLE_IP="$(sed -n 's/^PIHOLE_IP=//p' /etc/pihole-dns.conf 2>/dev/null || true)"
+UI_PORT="$(sed -n 's/^PIHOLE_UI_PORT=//p' /etc/pihole-dns.conf 2>/dev/null || true)"
+UI_PORT="${UI_PORT:-18080}"
 echo "Pi-hole DNS enabled (server ${PIHOLE_IP:-set in /etc/pihole-dns.conf})."
 echo "  status:     pihole-status"
-echo "  dashboard:  ssh -L 8080:127.0.0.1:8080 raspi  →  http://localhost:8080/admin"
+echo "  dashboard:  pihole-ui   (ssh tunnel → http://127.0.0.1:$UI_PORT/admin)"
 echo "  disable:    pihole-off   (the guard timer also rolls back automatically on failure)"
 exit 0

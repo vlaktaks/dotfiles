@@ -49,5 +49,7 @@ ssh -o BatchMode=yes -o ConnectTimeout=5 "$SSH_HOST" \
 
 echo
 echo "== dashboard =="
-echo "  ssh -L 8080:127.0.0.1:8080 $SSH_HOST   →   http://localhost:8080/admin"
+UI_PORT="$(sed -n 's/^PIHOLE_UI_PORT=//p' /etc/pihole-dns.conf 2>/dev/null || true)"
+UI_PORT="${UI_PORT:-18080}"
+echo "  pihole-ui   →   http://127.0.0.1:$UI_PORT/admin   (loopback SSH tunnel; the Pi stays on 127.0.0.1:8080)"
 echo "  admin password (on the Pi, root-only file): sudo grep WEBPASSWORD /opt/pihole/secrets/admin-password"
