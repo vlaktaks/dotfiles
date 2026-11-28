@@ -36,15 +36,19 @@ else
   echo "warning: certutil not found — install 'nss' (sudo pacman -S nss) and re-run"
 fi
 
-# System trust store (Arch: p11-kit anchors)
+# System trust store (Arch: p11-kit anchors). Only via sudo -n: this script
+# must work from non-interactive shells too; when the grant/terminal is not
+# available, the NSS install above already covers Brave, and pihole-ui falls
+# back to the fetched CA copy for its own checks.
 if sudo -n true >/dev/null 2>&1; then
-  sudo trust anchor "$LOCAL_CA" >/dev/null && sudo trust extract-compat >/dev/null \
+  sudo -n trust anchor "$LOCAL_CA" >/dev/null 2>&1 \
+    && sudo -n trust extract-compat >/dev/null 2>&1 \
     && echo "installed into the system trust store (p11-kit)" \
-    || echo "warning: system trust install failed"
+    || echo "warning: system trust install failed (sudo -n)"
 else
-  echo "installing into the system trust store (sudo will prompt):"
-  sudo trust anchor "$LOCAL_CA" && sudo trust extract-compat \
-    && echo "installed into the system trust store (p11-kit)"
+  echo "note: system trust store not updated (sudo unavailable here)."
+  echo "      Brave is covered by the NSS install above; for other apps run once:"
+  echo "      sudo trust anchor $LOCAL_CA && sudo trust extract-compat"
 fi
 
 # Verify through the tunnel if it is up.

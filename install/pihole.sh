@@ -101,4 +101,8 @@ else
   ok "ssh alias 'raspi' already present"
 fi
 
-warn "pihole-on needs /etc/sudoers.d/90-pihole-client (the two wrappers only — see README)"
+if sudo -n -l -l /usr/local/sbin/pihole-dns-apply 2>/dev/null | grep -q '!authenticate'; then
+  ok "sudoers grant for the pihole-dns wrappers is active"
+else
+  warn "sudoers grant /etc/sudoers.d/90-pihole-client missing — pihole-on/off need it (see README)"
+fi
