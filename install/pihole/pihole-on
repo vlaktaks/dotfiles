@@ -3,13 +3,14 @@
 # (filtering) and the original DHCP/VPN configuration. Installed by dotfiles
 # install/pihole.sh; pihole-off is a symlink to this file (behavior by name).
 #
-# pihole-on  : apply the switch (root wrapper pihole-dns-apply), verify
-#              connectivity AND filtering, roll back on any failure, then
-#              record state and make sure the guard timer is running.
+# pihole-on  : point Mullvad's DNS at the Pi (its DNS blocking would otherwise
+#              reject LAN DNS), apply the switch (root wrapper
+#              pihole-dns-apply), verify connectivity AND filtering, roll back
+#              on any failure, then record state and make sure the guard timer
+#              is running.
 # pihole-off : restore the original DNS configuration (root wrapper
-#              pihole-dns-restore) and clear the state. Always restores, even
-#              when the switch looks "off" — the restore values are the DHCP
-#              defaults, so this is idempotent.
+#              pihole-dns-restore) and the previous Mullvad DNS setting,
+#              then clear the state. Idempotent.
 #
 # Runs as the normal user; the only privileged bits are the two root-owned
 # wrappers in /usr/local/sbin (granted passwordless via 90-pihole-client).
@@ -20,6 +21,57 @@ set -euo pipefail
 
 STATE_DIR="$HOME/.config/pihole-dns"
 STATE="$STATE_DIR/state"
+STATE_MULLVAD="$STATE_DIR/mullvad-dns-prev"
+
+# --- Mullvad DNS interplay ------------------------------------------------------
+# Mullvad's DNS blocking (its default "block ads/trackers/malware" mode) makes
+# the kernel reject DNS to any server except Mullvad's own resolver — including
+# a LAN Pi-hole (EPERM on port 53). Pointing Mullvad's DNS at the Pi unblocks
+# it; the setting is persistent in the Mullvad daemon and pihole-off restores
+# the user's previous setting (including content-block toggles).
+
+mullvad_prev_save() {
+  command -v mullvad >/dev/null 2>&1 || return 0
+  # Keep the pre-switch snapshot: a re-run of pihole-on while already enabled
+  # must not overwrite it with the switched state.
+  [ -f "$STATE_MULLVAD" ] && return 0
+  mullvad dns get > "$STATE_MULLVAD" 2>/dev/null || true
+}
+
+mullvad_point_at_pihole() {
+  command -v mullvad >/dev/null 2>&1 || {
+    echo "  note: mullvad CLI not found — the VPN's DNS blocking may prevent filtering"
+    return 0
+  }
+  local pi=""
+  # shellcheck disable=SC1091 # root-owned config, sourced like the wrappers do
+  [ -f /etc/pihole-dns.conf ] && . /etc/pihole-dns.conf
+  pi="${PIHOLE_IP:-}"
+  [ -n "$pi" ] || return 0
+  mullvad dns set custom "$pi" >/dev/null 2>&1 \
+    || echo "  warning: 'mullvad dns set custom' failed — filtering may not work while the VPN is up"
+}
+
+mullvad_restore() {
+  command -v mullvad >/dev/null 2>&1 || return 0
+  if [ -f "$STATE_MULLVAD" ]; then
+    if grep -q "^Custom DNS: yes" "$STATE_MULLVAD"; then
+      local s
+      s="$(awk '/^Servers:/{getline; gsub(/^ +| +$/,""); print; exit}' "$STATE_MULLVAD")"
+      [ -n "$s" ] && mullvad dns set custom "$s" >/dev/null 2>&1 || true
+    else
+      local args="" f
+      for f in ads trackers malware adult-content gambling social-media; do
+        grep -q "^Block $f: true" "$STATE_MULLVAD" && args="$args --block-$f"
+      done
+      # shellcheck disable=SC2086 # word-splitting the constructed flags is intended
+      mullvad dns set default $args >/dev/null 2>&1 || true
+    fi
+  else
+    mullvad dns set default >/dev/null 2>&1 || true
+  fi
+  rm -f "$STATE_MULLVAD"
+}
 
 # verify() — true when the system resolver both works and is filtered.
 verify() {
@@ -39,21 +91,18 @@ rollback() {
     echo "  WARNING: restore failed. Run: pihole-off  (or restore manually:"
     echo "    nmcli con mod \"\$(grep WIRED_CONN /etc/pihole-dns.conf | cut -d= -f2-)\" \\"
     echo "      ipv4.ignore-auto-dns no ipv4.dns \"\" ipv6.ignore-auto-dns no ipv6.dns \"\")" >&2
+    mullvad_restore
     exit 1
   fi
+  mullvad_restore
 }
 
 case "${0##*/}" in
 pihole-off)
-  if [ -f "$STATE" ]; then
-    sudo -n /usr/local/sbin/pihole-dns-restore >/dev/null
-    rm -f "$STATE"
-    echo "Pi-hole DNS disabled — original DNS configuration restored."
-  else
-    # Still restore: the apply may have partially happened without state.
-    sudo -n /usr/local/sbin/pihole-dns-restore >/dev/null 2>&1 || true
-    echo "Pi-hole DNS is off (original configuration confirmed)."
-  fi
+  sudo -n /usr/local/sbin/pihole-dns-restore >/dev/null 2>&1 || true
+  rm -f "$STATE"
+  mullvad_restore
+  echo "Pi-hole DNS disabled — original DNS + VPN configuration restored."
   exit 0
   ;;
 esac
@@ -62,6 +111,10 @@ esac
 if [ -f "$STATE" ]; then
   echo "Pi-hole DNS already enabled — re-applying (heals VPN reconnect drift)."
 fi
+
+mkdir -p "$STATE_DIR"
+mullvad_prev_save
+mullvad_point_at_pihole
 
 if ! sudo -n /usr/local/sbin/pihole-dns-apply >/dev/null 2>&1; then
   echo "error: could not apply the DNS switch (missing sudoers grant or nmcli failure)" >&2
@@ -83,9 +136,10 @@ printf 'enabled_at=%s\n' "$(date -Is)" > "$STATE"
 # performs the automatic rollback if the Pi becomes unreachable.
 systemctl --user enable --now pihole-dns-guard.timer >/dev/null 2>&1 || true
 
-PIHOLE_IP="$(sed -n 's/^PIHOLE_IP=//p' /etc/pihole-dns.conf 2>/dev/null || true)"
-UI_PORT="$(sed -n 's/^PIHOLE_UI_PORT=//p' /etc/pihole-dns.conf 2>/dev/null || true)"
-UI_PORT="${UI_PORT:-18080}"
+PIHOLE_IP="${PIHOLE_IP:-}"
+# shellcheck disable=SC1091 # root-owned config, sourced like the wrappers do
+[ -f /etc/pihole-dns.conf ] && . /etc/pihole-dns.conf
+UI_PORT="${PIHOLE_UI_PORT:-18080}"
 echo "Pi-hole DNS enabled (server ${PIHOLE_IP:-set in /etc/pihole-dns.conf})."
 echo "  status:     pihole-status"
 echo "  dashboard:  pihole-ui   (ssh tunnel → http://127.0.0.1:$UI_PORT/admin)"
