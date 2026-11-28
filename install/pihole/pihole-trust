@@ -4,9 +4,12 @@
 # without browser warnings.
 #
 # 1. Fetches the CA's PUBLIC certificate from the Pi over SSH (public material
-#    only — no private keys ever leave the Pi).
-# 2. Installs it into Brave/Chromium's NSS store (~/.pki/nssdb) — no root.
-# 3. Installs it into the system trust store (sudo, prompts once).
+#    only — private keys never leave the Pi). Atomic: temp file + rename, so a
+#    failed fetch never destroys a previously good copy.
+# 2. Installs it into Brave/Chromium's NSS store (~/.pki/nssdb) — no root,
+#    idempotent (replaces any previous Pi-hole CA entry).
+# 3. Installs it into the system trust store via sudo -n only (never hangs in
+#    a non-interactive shell; when unavailable, Brave is already covered).
 # 4. Verifies the chain through the tunnel if one is up.
 #
 # Never disables TLS verification, never uses browser error-override flags.
@@ -19,34 +22,39 @@ LOCAL_PORT="${PIHOLE_UI_PORT:-18080}"
 LOCAL_CA_DIR="$HOME/.local/share/pihole"
 LOCAL_CA="$LOCAL_CA_DIR/ca.crt"
 
+OK_NSS=0; OK_SYSTEM=0
+
 mkdir -p "$LOCAL_CA_DIR"
 echo "fetching the Pi-hole CA public certificate from the Pi..."
-ssh -o BatchMode=yes -o ConnectTimeout=5 "$SSH_HOST" 'cat /opt/pihole/tls/ca.crt' \
-  > "$LOCAL_CA"
+TMPCA="$(mktemp "$LOCAL_CA_DIR/.ca.XXXXXX")"
+trap 'rm -f "$TMPCA"' EXIT
+ssh -o BatchMode=yes -o ConnectTimeout=5 "$SSH_HOST" 'cat /opt/pihole/tls/ca.crt' > "$TMPCA" \
+  || { echo "error: could not fetch the CA from the Pi" >&2; exit 1; }
+grep -q "BEGIN CERTIFICATE" "$TMPCA" || { echo "error: not a certificate — aborting" >&2; exit 1; }
+mv "$TMPCA" "$LOCAL_CA"
 chmod 644 "$LOCAL_CA"
-grep -q "BEGIN CERTIFICATE" "$LOCAL_CA" || { echo "error: not a certificate — aborting" >&2; exit 1; }
 
-# Brave/Chromium (user NSS database)
+# Brave/Chromium (user NSS database): replace any previous entry, idempotent.
 if command -v certutil >/dev/null 2>&1; then
   mkdir -p "$HOME/.pki/nssdb"
-  certutil -d "sql:$HOME/.pki/nssdb" -A -n "Pi-hole local CA" -t "C,," -i "$LOCAL_CA" >/dev/null 2>&1 \
-    && echo "installed into Brave/Chromium trust store (NSS)" \
-    || echo "warning: NSS import failed (try closing Brave and re-running)"
+  certutil -d "sql:$HOME/.pki/nssdb" -D -n "Pi-hole local CA" >/dev/null 2>&1 || true
+  if certutil -d "sql:$HOME/.pki/nssdb" -A -n "Pi-hole local CA" -t "C,," -i "$LOCAL_CA" >/dev/null 2>&1; then
+    echo "installed into Brave/Chromium trust store (NSS)"
+    OK_NSS=1
+  else
+    echo "warning: NSS import failed (close Brave and re-run pihole-trust)"
+  fi
 else
   echo "warning: certutil not found — install 'nss' (sudo pacman -S nss) and re-run"
 fi
 
-# System trust store (Arch: p11-kit anchors). Only via sudo -n: this script
-# must work from non-interactive shells too; when the grant/terminal is not
-# available, the NSS install above already covers Brave, and pihole-ui falls
-# back to the fetched CA copy for its own checks.
-if sudo -n true >/dev/null 2>&1; then
-  sudo -n trust anchor "$LOCAL_CA" >/dev/null 2>&1 \
-    && sudo -n trust extract-compat >/dev/null 2>&1 \
-    && echo "installed into the system trust store (p11-kit)" \
-    || echo "warning: system trust install failed (sudo -n)"
+# System trust store (p11-kit anchors) — sudo -n only, never interactive here.
+if sudo -n trust anchor "$LOCAL_CA" >/dev/null 2>&1 \
+   && sudo -n trust extract-compat >/dev/null 2>&1; then
+  echo "installed into the system trust store (p11-kit)"
+  OK_SYSTEM=1
 else
-  echo "note: system trust store not updated (sudo unavailable here)."
+  echo "note: system trust store not updated (sudo unavailable in this shell)."
   echo "      Brave is covered by the NSS install above; for other apps run once:"
   echo "      sudo trust anchor $LOCAL_CA && sudo trust extract-compat"
 fi
@@ -55,11 +63,15 @@ fi
 if pihole-ui --status 2>/dev/null | grep -q "tunnel active"; then
   if curl -fsS --max-time 5 "https://127.0.0.1:$LOCAL_PORT/admin/" -o /dev/null 2>/dev/null; then
     echo "verified: HTTPS dashboard validates with the system trust store ✓"
+  elif curl -fsS --cacert "$LOCAL_CA" --max-time 5 "https://127.0.0.1:$LOCAL_PORT/admin/" -o /dev/null 2>/dev/null; then
+    echo "verified against the fetched CA copy ✓ (system store not updated)"
   else
-    echo "warning: validation failed — the tunnel may be down; run pihole-ui first"
+    echo "warning: HTTPS validation failed — run 'pihole-ui' first"
   fi
 else
   echo "no tunnel up — run 'pihole-ui' to open the dashboard (it will validate the certificate)"
 fi
 
 echo "CA public certificate kept at $LOCAL_CA (public; the CA private key stays on the Pi)"
+[ "$OK_NSS" = 1 ] || [ "$OK_SYSTEM" = 1 ] \
+  || { echo "error: no trust store was updated" >&2; exit 1; }

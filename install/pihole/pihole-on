@@ -99,10 +99,17 @@ rollback() {
 
 case "${0##*/}" in
 pihole-off)
-  sudo -n /usr/local/sbin/pihole-dns-restore >/dev/null 2>&1 || true
+  RESTORE_OK=1
+  sudo -n /usr/local/sbin/pihole-dns-restore >/dev/null 2>&1 || RESTORE_OK=0
   rm -f "$STATE"
   mullvad_restore
-  echo "Pi-hole DNS disabled — original DNS + VPN configuration restored."
+  if [ "$RESTORE_OK" = 1 ]; then
+    echo "Pi-hole DNS disabled — original DNS + VPN configuration restored."
+  else
+    echo "WARNING: the privileged DNS restore FAILED (sudoers grant missing?)" >&2
+    echo "         state cleared — fix the grant and run pihole-off again" >&2
+    exit 1
+  fi
   exit 0
   ;;
 esac
@@ -142,6 +149,6 @@ PIHOLE_IP="${PIHOLE_IP:-}"
 UI_PORT="${PIHOLE_UI_PORT:-18080}"
 echo "Pi-hole DNS enabled (server ${PIHOLE_IP:-set in /etc/pihole-dns.conf})."
 echo "  status:     pihole-status"
-echo "  dashboard:  pihole-ui   (ssh tunnel → http://127.0.0.1:$UI_PORT/admin)"
+echo "  dashboard:  pihole-ui   (ssh tunnel → https://127.0.0.1:$UI_PORT/admin/)"
 echo "  disable:    pihole-off   (the guard timer also rolls back automatically on failure)"
 exit 0

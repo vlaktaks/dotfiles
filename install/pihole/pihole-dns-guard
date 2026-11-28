@@ -34,13 +34,15 @@ verify() {
 }
 
 if ! verify; then
-  sudo -n /usr/local/sbin/pihole-dns-restore >/dev/null 2>&1 || true
-  rm -f "$STATE"
-  logger -t pihole-dns "guard: verification failed — original DNS configuration restored"
-  if command -v notify-send >/dev/null 2>&1; then
-    notify-send -a pihole-dns \
-      "Pi-hole DNS disabled: verification failed, original DNS restored" \
-      >/dev/null 2>&1 || true
+  logger -t pihole-dns "guard: verification failed — restoring original DNS configuration"
+  if /usr/local/bin/pihole-off >/dev/null 2>&1; then
+    if command -v notify-send >/dev/null 2>&1; then
+      notify-send -a pihole-dns \
+        "Pi-hole DNS disabled: verification failed, original DNS + VPN configuration restored" \
+        >/dev/null 2>&1 || true
+    fi
+  else
+    logger -t pihole-dns "guard: pihole-off restore FAILED — manual intervention needed"
   fi
   exit 1
 fi

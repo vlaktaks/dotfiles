@@ -20,7 +20,10 @@ SSH_HOST="${SSH_HOST:-raspi}"
 # Locally we bind 127.0.0.1:18080.
 REMOTE_PORT="${PIHOLE_REMOTE_PORT:-8443}"
 LOCAL_PORT="${PIHOLE_UI_PORT:-18080}"
-CTL="${XDG_RUNTIME_DIR:-/tmp}/pihole-ui-${UID}.ctl"
+# The control socket name embeds the forwarding config: a socket from an
+# older/different tunnel (e.g. the pre-HTTPS 8080 one) is never mistaken for
+# this one.
+CTL="${XDG_RUNTIME_DIR:-/tmp}/pihole-ui-${UID}-${LOCAL_PORT}-${REMOTE_PORT}.ctl"
 URL="https://127.0.0.1:$LOCAL_PORT/admin/"
 LOCAL_CA="$HOME/.local/share/pihole/ca.crt"
 

@@ -354,6 +354,9 @@ if [[ -f /etc/pihole-dns.conf ]]; then
   grep -q '^PIHOLE_UI_PORT=' /etc/pihole-dns.conf \
     && pass "PIHOLE_UI_PORT set (local dashboard tunnel port)" \
     || warnmsg "PIHOLE_UI_PORT missing from /etc/pihole-dns.conf — re-run install/pihole.sh"
+  grep -q '^PIHOLE_REMOTE_PORT=' /etc/pihole-dns.conf \
+    && pass "PIHOLE_REMOTE_PORT set (Pi HTTPS tunnel port)" \
+    || warnmsg "PIHOLE_REMOTE_PORT missing from /etc/pihole-dns.conf — re-run install/pihole.sh"
 else
   warnmsg "/etc/pihole-dns.conf missing"
 fi
