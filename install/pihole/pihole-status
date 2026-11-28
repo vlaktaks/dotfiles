@@ -42,28 +42,10 @@ fi
 
 echo
 echo "== Pi-hole service (via SSH to ${SSH_HOST}) =="
-# Non-interactive: BatchMode + sudo -n (the Pi grant covers docker/sed).
-ssh -o BatchMode=yes -o ConnectTimeout=5 "$SSH_HOST" bash -s <<'REMOTE' 2>&1 | sed 's/^/  /'
-set -uo pipefail
-sudo -n docker inspect --format 'container: {{.State.Status}} (health {{.State.Health.Status}}), image {{.Config.Image}}' pihole 2>/dev/null \
-  || echo "container status unavailable (sudo -n denied or SSH broken)"
-sudo -n docker exec pihole pihole -v 2>/dev/null || true
-PW="$(sudo -n sed -n 's/^WEBPASSWORD=//p' /opt/pihole/.env 2>/dev/null | head -1)"
-if [ -n "$PW" ]; then
-  SID="$(printf '{"password":"%s"}' "$PW" \
-    | curl -s -X POST 'http://127.0.0.1:8080/api/auth' -H 'Content-Type: application/json' --data-binary @- \
-    | jq -r '.session.sid // empty' 2>/dev/null)"
-  if [ -n "$SID" ]; then
-    curl -s "http://127.0.0.1:8080/api/stats/summary?sid=$SID" \
-      | jq -r '"gravity: \(.gravity.domains_being_blocked) blocked domains | queries today: \(.queries.total) | blocked today: \(.queries.blocked)"' 2>/dev/null \
-      || echo "stats unavailable"
-  else
-    echo "stats unavailable (API auth failed)"
-  fi
-else
-  echo "stats unavailable (could not read /opt/pihole/.env)"
-fi
-REMOTE
+# Non-interactive: BatchMode + sudo -n. The Pi grants ONLY the root-owned
+# pihole-stats wrapper (no general-purpose commands).
+ssh -o BatchMode=yes -o ConnectTimeout=5 "$SSH_HOST" \
+  'sudo -n /usr/local/sbin/pihole-stats' 2>&1 | sed 's/^/  /'
 
 echo
 echo "== dashboard =="

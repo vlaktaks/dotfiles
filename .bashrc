@@ -145,3 +145,10 @@ fi
 # Attach ble.sh after all interactive initialization and prompt hooks are configured.
 [[ ${BLE_VERSION-} ]] && ble-attach
 
+
+# >>> Magnitude CLI PATH >>>
+case "$PATH" in
+  "$HOME/.magnitude/bin"|"$HOME/.magnitude/bin":*) ;;
+  *) export PATH="$HOME/.magnitude/bin:$PATH" ;;
+esac
+# <<< Magnitude CLI PATH <<<
