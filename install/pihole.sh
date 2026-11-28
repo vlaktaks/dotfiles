@@ -35,9 +35,10 @@ sudo install -m 0755 "$SRC/pihole-status" "$BIN/pihole-status"
 sudo install -m 0755 "$SRC/pihole-dns-guard" "$BIN/pihole-dns-guard"
 sudo install -m 0755 "$SRC/pihole-ui" "$BIN/pihole-ui"
 sudo install -m 0755 "$SRC/pihole-password" "$BIN/pihole-password"
+sudo install -m 0755 "$SRC/pihole-trust" "$BIN/pihole-trust"
 sudo install -m 0755 "$SRC/sbin/pihole-dns-apply" "$SBIN/pihole-dns-apply"
 sudo install -m 0755 "$SRC/sbin/pihole-dns-restore" "$SBIN/pihole-dns-restore"
-ok "installed pihole-on / pihole-off / pihole-status / pihole-dns-guard / pihole-ui / pihole-password → $BIN"
+ok "installed pihole-on / pihole-off / pihole-status / pihole-dns-guard / pihole-ui / pihole-password / pihole-trust → $BIN"
 ok "installed root wrappers pihole-dns-apply / pihole-dns-restore → $SBIN"
 
 # Root-owned client config. Values are quoted: this file is sourced by shells.
@@ -52,6 +53,8 @@ VPN_LINK="$PIHOLE_VPN_LINK"
 # Local side of the dashboard tunnel. The Pi keeps its own 127.0.0.1:8080.
 # 18080 (not 8080): local 8080 is used by another service on this machine.
 PIHOLE_UI_PORT="18080"
+# Remote side of the dashboard tunnel (Pi-hole HTTPS on the Pi's loopback).
+PIHOLE_REMOTE_PORT="8443"
 EOF
   sudo chmod 644 /etc/pihole-dns.conf
   ok "wrote /etc/pihole-dns.conf"
@@ -63,6 +66,13 @@ else
 PIHOLE_UI_PORT="18080"
 EOF
     ok "appended PIHOLE_UI_PORT=18080 to /etc/pihole-dns.conf"
+  fi
+  if ! grep -q '^PIHOLE_REMOTE_PORT=' /etc/pihole-dns.conf; then
+    sudo tee -a /etc/pihole-dns.conf >/dev/null <<'EOF'
+# Remote side of the dashboard tunnel (Pi-hole HTTPS on the Pi's loopback).
+PIHOLE_REMOTE_PORT="8443"
+EOF
+    ok "appended PIHOLE_REMOTE_PORT=8443 to /etc/pihole-dns.conf"
   fi
 fi
 
