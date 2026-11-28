@@ -33,9 +33,11 @@ sudo install -m 0755 "$SRC/pihole-on" "$BIN/pihole-on"
 sudo ln -sfn pihole-on "$BIN/pihole-off"
 sudo install -m 0755 "$SRC/pihole-status" "$BIN/pihole-status"
 sudo install -m 0755 "$SRC/pihole-dns-guard" "$BIN/pihole-dns-guard"
+sudo install -m 0755 "$SRC/pihole-ui" "$BIN/pihole-ui"
+sudo install -m 0755 "$SRC/pihole-password" "$BIN/pihole-password"
 sudo install -m 0755 "$SRC/sbin/pihole-dns-apply" "$SBIN/pihole-dns-apply"
 sudo install -m 0755 "$SRC/sbin/pihole-dns-restore" "$SBIN/pihole-dns-restore"
-ok "installed pihole-on / pihole-off / pihole-status / pihole-dns-guard → $BIN"
+ok "installed pihole-on / pihole-off / pihole-status / pihole-dns-guard / pihole-ui / pihole-password → $BIN"
 ok "installed root wrappers pihole-dns-apply / pihole-dns-restore → $SBIN"
 
 # Root-owned client config. Values are quoted: this file is sourced by shells.

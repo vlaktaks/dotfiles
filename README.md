@@ -323,8 +323,16 @@ rejects everyone else, and no router/DHCP settings change.
   and always restores even when the switch looks off.
 - `pihole-status` — client mode, per-link DNS servers, filtering proof, and remote
   container health/gravity stats. Never prints credentials.
-- Dashboard: `ssh -L 8080:127.0.0.1:8080 raspi` → <http://localhost:8080/admin>
-  (admin password: `sudo grep WEBPASSWORD /opt/pihole/.env` on the Pi).
+- Dashboard: `pihole-ui` opens `http://127.0.0.1:8080/admin` through a
+  loopback-only SSH tunnel (reuses the tunnel on repeat runs; `pihole-ui
+  --status`/`--close` to manage it). The Pi webserver stays bound to
+  127.0.0.1.
+- Password: `pihole-password` changes it interactively (no echo, stdin-only
+  transfer, no history/argv leakage, verifies the login); the web UI (Settings
+  → Web admin password) is the native equivalent. Changes persist across
+  container restarts and reboots — the compose env seeds the password only on
+  first boot. Recovery: `pihole-password` again (no old password needed). The
+  root-only record is `/opt/pihole/secrets/admin-password` on the Pi.
 
 Installed by `install/pihole.sh` (part of `install/install.sh`; needs your sudo
 password once, at install time). Privileged work is confined to two root-owned

@@ -335,6 +335,7 @@ fi
 # Pi-hole DNS client
 PFAIL=0
 for bin in /usr/local/bin/pihole-on /usr/local/bin/pihole-status /usr/local/bin/pihole-dns-guard \
+           /usr/local/bin/pihole-ui /usr/local/bin/pihole-password \
            /usr/local/sbin/pihole-dns-apply /usr/local/sbin/pihole-dns-restore; do
   if [[ -x "$bin" ]]; then pass "$bin installed"; else warnmsg "$bin missing"; PFAIL=1; fi
 done
