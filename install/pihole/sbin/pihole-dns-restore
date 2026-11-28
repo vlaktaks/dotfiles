@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Root-owned wrapper: restore the original DNS configuration for `pihole-off`.
+# Inverse of pihole-dns-apply; idempotent and safe to run at any time, even if
+# the switch was never applied (the values written are the DHCP defaults).
+set -euo pipefail
+
+CONF=/etc/pihole-dns.conf
+[ -f "$CONF" ] || exit 1
+# shellcheck disable=SC1091
+. "$CONF"
+
+[ -n "${WIRED_CONN:-}" ] && [ -n "${WIRED_IFACE:-}" ] || exit 1
+VPN_LINK="${VPN_LINK:-wg0-mullvad}"
+
+# Return the wired profile to DHCP-provided DNS.
+nmcli connection modify "$WIRED_CONN" \
+  ipv4.ignore-auto-dns no ipv4.dns "" \
+  ipv6.ignore-auto-dns no ipv6.dns ""
+nmcli device reapply "$WIRED_IFACE" >/dev/null 2>&1 || nmcli connection up "$WIRED_CONN" >/dev/null
+
+# Hand the default-route DNS domain back to the VPN resolver (its daemon also
+# re-asserts this on tunnel reconnect).
+if resolvectl status "$VPN_LINK" >/dev/null 2>&1; then
+  resolvectl domain "$VPN_LINK" '~.' >/dev/null 2>&1 || true
+  resolvectl default-route "$VPN_LINK" true >/dev/null 2>&1 || true
+fi
+resolvectl flush-caches >/dev/null 2>&1 || true
+exit 0

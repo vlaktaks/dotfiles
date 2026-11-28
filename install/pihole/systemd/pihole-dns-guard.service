@@ -1,0 +1,6 @@
+[Unit]
+Description=Pi-hole DNS guard check
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/pihole-dns-guard

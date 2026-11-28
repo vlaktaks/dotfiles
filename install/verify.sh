@@ -334,7 +334,8 @@ fi
 
 # Pi-hole DNS client
 PFAIL=0
-for bin in /usr/local/bin/pihole-on /usr/local/bin/pihole-status /usr/local/bin/pihole-rollback-check; do
+for bin in /usr/local/bin/pihole-on /usr/local/bin/pihole-status /usr/local/bin/pihole-dns-guard \
+           /usr/local/sbin/pihole-dns-apply /usr/local/sbin/pihole-dns-restore; do
   if [[ -x "$bin" ]]; then pass "$bin installed"; else warnmsg "$bin missing"; PFAIL=1; fi
 done
 if [[ -L /usr/local/bin/pihole-off && "$(readlink /usr/local/bin/pihole-off)" == pihole-on ]]; then
@@ -342,16 +343,31 @@ if [[ -L /usr/local/bin/pihole-off && "$(readlink /usr/local/bin/pihole-off)" ==
 else
   warnmsg "pihole-off missing (expected symlink to pihole-on)"; PFAIL=1
 fi
-[[ -f /etc/pihole-dns.conf ]] && pass "/etc/pihole-dns.conf present" || warnmsg "/etc/pihole-dns.conf missing"
+if [[ -f /etc/pihole-dns.conf ]]; then
+  # The config is sourced by shells: must parse and define PIHOLE_IP.
+  if bash -c '. /etc/pihole-dns.conf; [ -n "${PIHOLE_IP:-}" ]' >/dev/null 2>&1; then
+    pass "/etc/pihole-dns.conf present and sources cleanly (PIHOLE_IP set)"
+  else
+    failmsg "/etc/pihole-dns.conf does not source cleanly (quoting bug?)"
+  fi
+else
+  warnmsg "/etc/pihole-dns.conf missing"
+fi
+if sudo -n -l -l /usr/local/sbin/pihole-dns-apply 2>/dev/null | grep -q '!authenticate'; then
+  pass "sudoers drop-in 90-pihole-client grants the pihole-dns wrappers (passwordless)"
+else
+  warnmsg "sudoers drop-in 90-pihole-client not active — pihole-on would prompt for a password"
+fi
+if systemctl --user is-enabled pihole-dns-guard.timer >/dev/null 2>&1 \
+   && systemctl --user is-active pihole-dns-guard.timer >/dev/null 2>&1; then
+  pass "pihole-dns-guard.timer enabled and active (user unit)"
+else
+  warnmsg "pihole-dns-guard.timer not enabled — install/pihole.sh enables it"
+fi
 if grep -q "^Host raspi$" "$HOME/.ssh/config" 2>/dev/null; then
   pass "ssh alias 'raspi' present"
 else
   warnmsg "ssh alias 'raspi' missing (dashboard tunnel)"
-fi
-if sudo -n -l -l /usr/bin/nmcli 2>/dev/null | grep -q '!authenticate'; then
-  pass "sudoers drop-in 90-pihole-client grants nmcli (passwordless)"
-else
-  warnmsg "sudoers drop-in 90-pihole-client not active — pihole-on would prompt for a password"
 fi
 (( PFAIL )) && warnmsg "Pi-hole client incomplete — run install/pihole.sh"
 

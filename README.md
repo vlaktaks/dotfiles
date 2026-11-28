@@ -315,30 +315,41 @@ Point this workstation's DNS at the Pi-hole on the Raspberry Pi (deployed from t
 rejects everyone else, and no router/DHCP settings change.
 
 - `pihole-on` — enable filtering: rewires the wired NetworkManager profile to the
-  Pi-hole, diverts the Mullvad VPN's `~.` DNS route-domain claim (otherwise DNS would
-  silently bypass the filter through the VPN), verifies connectivity AND a live
-  blocked domain, then schedules a one-shot rollback check 15 minutes out. If
+  Pi-hole, diverts the Mullvad VPN's `~.` DNS route-domain claim (otherwise DNS
+  would silently bypass the filter through the VPN), verifies connectivity AND a
+  live blocked domain, then records state and starts the guard timer. If
   verification fails it rolls back automatically.
-- `pihole-off` — restore the original DHCP/VPN DNS configuration. Idempotent.
+- `pihole-off` — restore the original DHCP/VPN DNS configuration. Idempotent,
+  and always restores even when the switch looks off.
 - `pihole-status` — client mode, per-link DNS servers, filtering proof, and remote
   container health/gravity stats. Never prints credentials.
 - Dashboard: `ssh -L 8080:127.0.0.1:8080 raspi` → <http://localhost:8080/admin>
   (admin password: `sudo grep WEBPASSWORD /opt/pihole/.env` on the Pi).
 
-Installed by `install/pihole.sh` (part of `install/install.sh`). The scripts use sudo
-for `nmcli`/`resolvectl`/`systemctl`/`systemd-run`; grant them passwordless via
-`/etc/sudoers.d/90-pihole-client`:
+Installed by `install/pihole.sh` (part of `install/install.sh`; needs your sudo
+password once, at install time). Privileged work is confined to two root-owned
+wrappers, `/usr/local/sbin/pihole-dns-apply` and `pihole-dns-restore` (fixed
+operations, values from the root-owned `/etc/pihole-dns.conf`); a passwordless
+sudoers drop-in grants only those two paths:
 
 ```bash
 sudo visudo -f /etc/sudoers.d/90-pihole-client
-# jp ALL=(root) NOPASSWD: /usr/bin/nmcli, /usr/bin/resolvectl, /usr/bin/systemd-run, /usr/bin/systemctl, /usr/bin/install, /usr/bin/tee, /usr/bin/sed, /usr/bin/cp, /usr/bin/mkdir, /usr/bin/rm, /usr/bin/chmod, /usr/bin/chown
+# jp ALL=(root) NOPASSWD: /usr/local/sbin/pihole-dns-apply, /usr/local/sbin/pihole-dns-restore
 ```
 
+A user-level guard timer (`pihole-dns-guard.timer`, every 5 min + 2 min after
+boot) keeps the setup honest: it re-diverts the Mullvad resolver when the VPN
+reclaims the `~.` route domain after a reconnect/reboot, and it rolls the DNS
+configuration back automatically (with a desktop notification) if connectivity
+or filtering breaks. `pihole-off` always restores the DHCP/VPN configuration,
+even when the switch looks off — so there is always a working recovery path.
+
 Notes: re-run `pihole-on` after the Mullvad tunnel reconnects (it re-claims `~.`;
-the command is idempotent). If `omarchy dns Cloudflare|Google|Custom` was used, the
-NM global-DNS drop-in overrides `pihole-on` — run `omarchy dns DHCP` first
-(`pihole-status` warns about this). Full deployment details live in the
-`raspi-config` repo (`docs/pihole.md`).
+the command is idempotent — the guard timer also re-applies the divert). If
+`omarchy dns Cloudflare|Google|Custom` was used, the NM global-DNS drop-in
+overrides `pihole-on` — run `omarchy dns DHCP` first (`pihole-status` warns
+about this). Full deployment details live in the `raspi-config` repo
+(`docs/pihole.md`).
 
 ## Updating upstream tools and skills
 

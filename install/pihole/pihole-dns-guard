@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# pihole-dns-guard — periodic safety net, run by the user systemd timer
+# pihole-dns-guard.timer (2 min after boot, then every 5 min).
+#
+# No-op while filtering is off. While on, it:
+#   - heals drift: the Mullvad daemon re-claims the ~. route domain on tunnel
+#     reconnect, which would silently bypass the Pi-hole → re-apply the divert;
+#   - rolls back: if connectivity or filtering breaks (e.g. the Pi is down or
+#     the LAN IP changed), restore the original DNS configuration and notify.
+# Runs as the invoking user, so state lives in $HOME/.config/pihole-dns/.
+set -uo pipefail
+
+STATE="$HOME/.config/pihole-dns/state"
+[ -f "$STATE" ] || exit 0
+
+CONF=/etc/pihole-dns.conf
+[ -f "$CONF" ] && . "$CONF"
+VPN_LINK="${VPN_LINK:-wg0-mullvad}"
+
+# Drift check: VPN resolver re-claimed the default-route domain.
+if resolvectl status "$VPN_LINK" >/dev/null 2>&1; then
+  if resolvectl status "$VPN_LINK" 2>/dev/null | grep -qE 'DNS Domain: ~\.$'; then
+    sudo -n /usr/local/sbin/pihole-dns-apply >/dev/null 2>&1 || true
+    resolvectl flush-caches >/dev/null 2>&1 || true
+  fi
+fi
+
+verify() {
+  local ok=1 out
+  resolvectl query github.com >/dev/null 2>&1 || ok=0
+  out="$(resolvectl query doubleclick.net 2>&1 || true)"
+  echo "$out" | grep -qiE "not found|nxdomain|nodata|no data|0\.0\.0\.0|unknown" || ok=0
+  [ "$ok" = 1 ]
+}
+
+if ! verify; then
+  sudo -n /usr/local/sbin/pihole-dns-restore >/dev/null 2>&1 || true
+  rm -f "$STATE"
+  logger -t pihole-dns "guard: verification failed — original DNS configuration restored"
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send -a pihole-dns \
+      "Pi-hole DNS disabled: verification failed, original DNS restored" \
+      >/dev/null 2>&1 || true
+  fi
+  exit 1
+fi
+exit 0

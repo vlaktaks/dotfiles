@@ -3,26 +3,21 @@
 # (filtering) and the original DHCP/VPN configuration. Installed by dotfiles
 # install/pihole.sh; pihole-off is a symlink to this file (behavior by name).
 #
-# pihole-on  : point the wired connection at the Pi-hole, divert the VPN
-#              resolver so queries cannot bypass it, verify connectivity AND
-#              filtering, then schedule a one-shot rollback check 15 minutes
-#              out. Rolls back automatically if verification fails.
-# pihole-off : restore the original DNS configuration. Idempotent.
+# pihole-on  : apply the switch (root wrapper pihole-dns-apply), verify
+#              connectivity AND filtering, roll back on any failure, then
+#              record state and make sure the guard timer is running.
+# pihole-off : restore the original DNS configuration (root wrapper
+#              pihole-dns-restore) and clear the state. Always restores, even
+#              when the switch looks "off" — the restore values are the DHCP
+#              defaults, so this is idempotent.
 #
-# Runs as the normal user; privileged bits use sudo with the
-# /etc/sudoers.d/90-pihole-client grant (no password prompt).
-# State per user: ~/.config/pihole-dns/state
+# Runs as the normal user; the only privileged bits are the two root-owned
+# wrappers in /usr/local/sbin (granted passwordless via 90-pihole-client).
+# Ongoing safety: the user timer pihole-dns-guard.timer re-checks every 5 min
+# and rolls back automatically if the Pi disappears or the VPN reclaims the
+# DNS route domain. State per user: ~/.config/pihole-dns/state
 set -euo pipefail
 
-CONF=/etc/pihole-dns.conf
-[ -f "$CONF" ] || { echo "error: missing $CONF" >&2; exit 1; }
-# shellcheck disable=SC1091
-. "$CONF"
-
-: "${PIHOLE_IP:?set PIHOLE_IP in $CONF}"
-: "${WIRED_CONN:?set WIRED_CONN in $CONF}"
-: "${WIRED_IFACE:?set WIRED_IFACE in $CONF}"
-VPN_LINK="${VPN_LINK:-wg0-mullvad}"
 STATE_DIR="$HOME/.config/pihole-dns"
 STATE="$STATE_DIR/state"
 
@@ -35,66 +30,62 @@ verify() {
   [ "$ok" = 1 ]
 }
 
-vpn_link_up() { resolvectl status "$VPN_LINK" >/dev/null 2>&1; }
-
-apply_pihole() {
-  sudo nmcli connection modify "$WIRED_CONN" \
-    ipv4.ignore-auto-dns yes ipv4.dns "$PIHOLE_IP" \
-    ipv6.ignore-auto-dns yes ipv6.dns ""
-  sudo nmcli device reapply "$WIRED_IFACE" >/dev/null || sudo nmcli connection up "$WIRED_CONN" >/dev/null
-  if vpn_link_up; then
-    # The Mullvad resolver claims the ~. route domain; divert it or DNS queries
-    # would silently bypass the Pi-hole through the VPN.
-    sudo resolvectl domain "$VPN_LINK" '~pihole-off' >/dev/null || true
-    sudo resolvectl default-route "$VPN_LINK" false >/dev/null || true
+rollback() {
+  echo "  rolling back..."
+  if sudo -n /usr/local/sbin/pihole-dns-restore >/dev/null 2>&1; then
+    rm -f "$STATE"
+    echo "  original DNS configuration restored."
+  else
+    echo "  WARNING: restore failed. Run: pihole-off  (or restore manually:"
+    echo "    nmcli con mod \"\$(grep WIRED_CONN /etc/pihole-dns.conf | cut -d= -f2-)\" \\"
+    echo "      ipv4.ignore-auto-dns no ipv4.dns \"\" ipv6.ignore-auto-dns no ipv6.dns \"\")" >&2
+    exit 1
   fi
-  sudo resolvectl flush-caches >/dev/null
-}
-
-restore_original() {
-  sudo nmcli connection modify "$WIRED_CONN" \
-    ipv4.ignore-auto-dns no ipv4.dns "" \
-    ipv6.ignore-auto-dns no ipv6.dns ""
-  sudo nmcli device reapply "$WIRED_IFACE" >/dev/null || sudo nmcli connection up "$WIRED_CONN" >/dev/null
-  if vpn_link_up; then
-    sudo resolvectl domain "$VPN_LINK" '~.' >/dev/null || true
-    sudo resolvectl default-route "$VPN_LINK" true >/dev/null || true
-  fi
-  sudo resolvectl flush-caches >/dev/null
-  sudo systemctl stop pihole-dns-rollback.timer >/dev/null 2>&1 || true
-  rm -f "$STATE"
 }
 
 case "${0##*/}" in
 pihole-off)
-  if [ ! -f "$STATE" ]; then
-    echo "Pi-hole DNS is already off."
-    exit 0
+  if [ -f "$STATE" ]; then
+    sudo -n /usr/local/sbin/pihole-dns-restore >/dev/null
+    rm -f "$STATE"
+    echo "Pi-hole DNS disabled — original DNS configuration restored."
+  else
+    # Still restore: the apply may have partially happened without state.
+    sudo -n /usr/local/sbin/pihole-dns-restore >/dev/null 2>&1 || true
+    echo "Pi-hole DNS is off (original configuration confirmed)."
   fi
-  restore_original
-  echo "Pi-hole DNS disabled — original DNS configuration restored."
   exit 0
   ;;
 esac
 
 # --- pihole-on ---------------------------------------------------------------
-apply_pihole
+if [ -f "$STATE" ]; then
+  echo "Pi-hole DNS already enabled — re-applying (heals VPN reconnect drift)."
+fi
+
+if ! sudo -n /usr/local/sbin/pihole-dns-apply >/dev/null 2>&1; then
+  echo "error: could not apply the DNS switch (missing sudoers grant or nmcli failure)" >&2
+  rollback
+  exit 1
+fi
+
 sleep 1 # let resolved settle before verifying
 if ! verify; then
-  echo "verification failed — rolling back" >&2
-  restore_original
+  echo "verification failed (connectivity or filtering broken)" >&2
+  rollback
   echo "Pi-hole DNS NOT enabled (original configuration intact)." >&2
   exit 1
 fi
 
 mkdir -p "$STATE_DIR"
-printf 'enabled_at=%s\npihole_ip=%s\n' "$(date -Is)" "$PIHOLE_IP" > "$STATE"
-# One-shot rollback check 15 minutes out (transient unit, runs as root).
-sudo systemd-run --on-active=15m --unit=pihole-dns-rollback --quiet \
-  /usr/local/bin/pihole-rollback-check "$USER" >/dev/null 2>&1 || true
+printf 'enabled_at=%s\n' "$(date -Is)" > "$STATE"
+# Guard timer: user-level, no sudo. Covers reboots and VPN reconnects; it also
+# performs the automatic rollback if the Pi becomes unreachable.
+systemctl --user enable --now pihole-dns-guard.timer >/dev/null 2>&1 || true
 
-echo "Pi-hole DNS enabled (server $PIHOLE_IP)."
+PIHOLE_IP="$(sed -n 's/^PIHOLE_IP=//p' /etc/pihole-dns.conf 2>/dev/null || true)"
+echo "Pi-hole DNS enabled (server ${PIHOLE_IP:-set in /etc/pihole-dns.conf})."
 echo "  status:     pihole-status"
-echo "  dashboard:  ssh -L 8080:127.0.0.1:8080 ${SSH_HOST:-raspi}  →  http://localhost:8080/admin"
-echo "  disable:    pihole-off   (or automatic rollback in ~15 min if verification fails)"
+echo "  dashboard:  ssh -L 8080:127.0.0.1:8080 raspi  →  http://localhost:8080/admin"
+echo "  disable:    pihole-off   (the guard timer also rolls back automatically on failure)"
 exit 0

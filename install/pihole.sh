@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Pi-hole DNS client for the Omarchy workstation:
-#   pihole-on / pihole-off / pihole-status / pihole-rollback-check
+#   pihole-on / pihole-off / pihole-status / pihole-dns-guard
+# plus the root-owned wrappers pihole-dns-apply / pihole-dns-restore.
 #
-# Idempotent. pihole-on/off need the sudoers drop-in
-# /etc/sudoers.d/90-pihole-client (grants nmcli/resolvectl/systemctl/
-# systemd-run without password — see README "Pi-hole DNS filtering").
+# Idempotent. Needs sudo once (for install + /etc/pihole-dns.conf): run
+# interactively so sudo can prompt. Runtime sudo is passwordless via
+# /etc/sudoers.d/90-pihole-client, which grants ONLY the two wrappers —
+# never general-purpose commands (see README "Pi-hole DNS filtering").
 # Local network values are defaults for this workstation; override via env:
 # PIHOLE_IP, PIHOLE_SSH_HOST, PIHOLE_WIRED_CONN, PIHOLE_WIRED_IFACE, PIHOLE_VPN_LINK.
 set -euo pipefail
@@ -14,6 +16,7 @@ source "$(dirname "$0")/lib.sh"
 
 SRC="$REPO_ROOT/install/pihole"
 BIN=/usr/local/bin
+SBIN=/usr/local/sbin
 
 PIHOLE_IP="${PIHOLE_IP:-192.168.1.37}"
 PIHOLE_SSH_HOST="${PIHOLE_SSH_HOST:-jp@192.168.1.37}"
@@ -29,22 +32,36 @@ fi
 sudo install -m 0755 "$SRC/pihole-on" "$BIN/pihole-on"
 sudo ln -sfn pihole-on "$BIN/pihole-off"
 sudo install -m 0755 "$SRC/pihole-status" "$BIN/pihole-status"
-sudo install -m 0755 "$SRC/pihole-rollback-check" "$BIN/pihole-rollback-check"
-ok "installed pihole-on / pihole-off / pihole-status / pihole-rollback-check → $BIN"
+sudo install -m 0755 "$SRC/pihole-dns-guard" "$BIN/pihole-dns-guard"
+sudo install -m 0755 "$SRC/sbin/pihole-dns-apply" "$SBIN/pihole-dns-apply"
+sudo install -m 0755 "$SRC/sbin/pihole-dns-restore" "$SBIN/pihole-dns-restore"
+ok "installed pihole-on / pihole-off / pihole-status / pihole-dns-guard → $BIN"
+ok "installed root wrappers pihole-dns-apply / pihole-dns-restore → $SBIN"
 
+# Root-owned client config. Values are quoted: this file is sourced by shells.
 if [ ! -f /etc/pihole-dns.conf ]; then
   sudo tee /etc/pihole-dns.conf >/dev/null <<EOF
 # Pi-hole DNS client configuration (installed by dotfiles install/pihole.sh)
-PIHOLE_IP=$PIHOLE_IP
-SSH_HOST=$PIHOLE_SSH_HOST
-WIRED_CONN=$PIHOLE_WIRED_CONN
-WIRED_IFACE=$PIHOLE_WIRED_IFACE
-VPN_LINK=$PIHOLE_VPN_LINK
+PIHOLE_IP="$PIHOLE_IP"
+SSH_HOST="$PIHOLE_SSH_HOST"
+WIRED_CONN="$PIHOLE_WIRED_CONN"
+WIRED_IFACE="$PIHOLE_WIRED_IFACE"
+VPN_LINK="$PIHOLE_VPN_LINK"
 EOF
+  sudo chmod 644 /etc/pihole-dns.conf
   ok "wrote /etc/pihole-dns.conf"
 else
   ok "/etc/pihole-dns.conf already exists (left untouched)"
 fi
+
+# Guard timer (user unit): rollback + VPN-drift protection, no root needed.
+UDIR="$HOME/.config/systemd/user"
+mkdir -p "$UDIR"
+cp "$SRC/systemd/pihole-dns-guard.service" "$UDIR/pihole-dns-guard.service"
+cp "$SRC/systemd/pihole-dns-guard.timer" "$UDIR/pihole-dns-guard.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now pihole-dns-guard.timer >/dev/null
+ok "enabled pihole-dns-guard.timer (user unit, every 5 min + 2 min after boot)"
 
 # ssh alias for the dashboard tunnel
 SSH_CFG="$HOME/.ssh/config"
@@ -62,4 +79,4 @@ else
   ok "ssh alias 'raspi' already present"
 fi
 
-warn "pihole-on needs /etc/sudoers.d/90-pihole-client (see README 'Pi-hole DNS filtering')"
+warn "pihole-on needs /etc/sudoers.d/90-pihole-client (the two wrappers only — see README)"
