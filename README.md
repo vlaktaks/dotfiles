@@ -326,12 +326,14 @@ rejects everyone else, and no router/DHCP settings change.
   Idempotent, and always restores even when the switch looks off.
 - `pihole-status` — client mode, per-link DNS servers, filtering proof, and remote
   container health/gravity stats. Never prints credentials.
-- Dashboard: `pihole-ui` opens `http://127.0.0.1:18080/admin` through a
-  loopback-only SSH tunnel (reuses the tunnel on repeat runs; `pihole-ui
-  --status`/`--close` to manage it). The Pi webserver stays bound to
-  127.0.0.1:8080; locally the tunnel binds 18080 because 8080 on this
-  workstation belongs to another service. `PIHOLE_UI_PORT` in
-  `/etc/pihole-dns.conf` overrides the local port.
+- Dashboard: `pihole-ui` opens `https://127.0.0.1:18080/admin/` through a
+  loopback-only SSH tunnel to the Pi's HTTPS port (127.0.0.1:8443, FTL-native
+  TLS with a local CA). Reuses the tunnel on repeat runs (`pihole-ui
+  --status`/`--close`). Run `pihole-trust` once to install the local CA into
+  the system + Brave trust stores (public cert only; TLS validation is never
+  disabled). Locally the tunnel binds 18080 because 8080 on this workstation
+  belongs to another service; `PIHOLE_UI_PORT`/`PIHOLE_REMOTE_PORT` in
+  `/etc/pihole-dns.conf` override the ports.
 - Password: `pihole-password` opens Pi-hole's native interactive `pihole
   setpassword` over an SSH pseudo-terminal (hidden input at Pi-hole's prompts,
   nothing in argv/history), then verifies the login and refreshes the Pi's
