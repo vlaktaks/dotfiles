@@ -315,12 +315,15 @@ Point this workstation's DNS at the Pi-hole on the Raspberry Pi (deployed from t
 rejects everyone else, and no router/DHCP settings change.
 
 - `pihole-on` — enable filtering: rewires the wired NetworkManager profile to the
-  Pi-hole, diverts the Mullvad VPN's `~.` DNS route-domain claim (otherwise DNS
-  would silently bypass the filter through the VPN), verifies connectivity AND a
+  Pi-hole, diverts the Mullvad VPN's `~.` DNS route-domain claim AND points
+  Mullvad's own DNS at the Pi (`mullvad dns set custom` — Mullvad's DNS
+  blocking otherwise rejects DNS to any server but its own, even on the LAN;
+  verified EPERM on UDP 53), verifies connectivity AND a
   live blocked domain, then records state and starts the guard timer. If
   verification fails it rolls back automatically.
-- `pihole-off` — restore the original DHCP/VPN DNS configuration. Idempotent,
-  and always restores even when the switch looks off.
+- `pihole-off` — restore the original DHCP/VPN DNS configuration **and the
+  previous Mullvad DNS setting (including its content-block toggles)**.
+  Idempotent, and always restores even when the switch looks off.
 - `pihole-status` — client mode, per-link DNS servers, filtering proof, and remote
   container health/gravity stats. Never prints credentials.
 - Dashboard: `pihole-ui` opens `http://127.0.0.1:18080/admin` through a
