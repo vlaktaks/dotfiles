@@ -308,6 +308,38 @@ email-mcp login outlook --write             # once, when you want draft/send/mov
 
 Secrets live in `~/.config/opencode/secrets/` (0700/0600), outside Git. Disconnect any time with `email-mcp revoke outlook` plus the Microsoft consent page.
 
+## Pi-hole DNS filtering (`pihole-on` / `pihole-off` / `pihole-status`)
+
+Point this workstation's DNS at the Pi-hole on the Raspberry Pi (deployed from the
+`raspi-config` repo) and back. Only this machine queries it; the firewall on the Pi
+rejects everyone else, and no router/DHCP settings change.
+
+- `pihole-on` — enable filtering: rewires the wired NetworkManager profile to the
+  Pi-hole, diverts the Mullvad VPN's `~.` DNS route-domain claim (otherwise DNS would
+  silently bypass the filter through the VPN), verifies connectivity AND a live
+  blocked domain, then schedules a one-shot rollback check 15 minutes out. If
+  verification fails it rolls back automatically.
+- `pihole-off` — restore the original DHCP/VPN DNS configuration. Idempotent.
+- `pihole-status` — client mode, per-link DNS servers, filtering proof, and remote
+  container health/gravity stats. Never prints credentials.
+- Dashboard: `ssh -L 8080:127.0.0.1:8080 raspi` → <http://localhost:8080/admin>
+  (admin password: `sudo grep WEBPASSWORD /opt/pihole/.env` on the Pi).
+
+Installed by `install/pihole.sh` (part of `install/install.sh`). The scripts use sudo
+for `nmcli`/`resolvectl`/`systemctl`/`systemd-run`; grant them passwordless via
+`/etc/sudoers.d/90-pihole-client`:
+
+```bash
+sudo visudo -f /etc/sudoers.d/90-pihole-client
+# jp ALL=(root) NOPASSWD: /usr/bin/nmcli, /usr/bin/resolvectl, /usr/bin/systemd-run, /usr/bin/systemctl, /usr/bin/install, /usr/bin/tee, /usr/bin/sed, /usr/bin/cp, /usr/bin/mkdir, /usr/bin/rm, /usr/bin/chmod, /usr/bin/chown
+```
+
+Notes: re-run `pihole-on` after the Mullvad tunnel reconnects (it re-claims `~.`;
+the command is idempotent). If `omarchy dns Cloudflare|Google|Custom` was used, the
+NM global-DNS drop-in overrides `pihole-on` — run `omarchy dns DHCP` first
+(`pihole-status` warns about this). Full deployment details live in the
+`raspi-config` repo (`docs/pihole.md`).
+
 ## Updating upstream tools and skills
 
 Upstream sources and installed versions are recorded in `sources/manifests/upstream.json`. `sources/` contains **curated, pinned snapshots** of only the upstream material needed to reproduce/update managed artifacts (not full upstream repos/worked examples/tests/assets).

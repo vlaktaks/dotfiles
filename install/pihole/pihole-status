@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# pihole-status — Pi-hole client mode, effective DNS configuration, filtering
+# proof and remote service health. Read-only; never prints credentials.
+set -uo pipefail
+
+CONF=/etc/pihole-dns.conf
+[ -f "$CONF" ] && . "$CONF"
+PIHOLE_IP="${PIHOLE_IP:-unknown}"
+SSH_HOST="${SSH_HOST:-raspi}"
+WIRED_IFACE="${WIRED_IFACE:-enp42s0}"
+VPN_LINK="${VPN_LINK:-wg0-mullvad}"
+
+if [ -f "$HOME/.config/pihole-dns/state" ]; then
+  echo "Pi-hole client mode: ENABLED (server $PIHOLE_IP)"
+else
+  echo "Pi-hole client mode: disabled"
+fi
+if [ -f /etc/NetworkManager/conf.d/20-omarchy-dns.conf ]; then
+  echo "  WARN: omarchy-dns global override is active and takes precedence over pihole-on."
+  echo "        Run: omarchy dns DHCP   (then pihole-on again if you want filtering)"
+fi
+
+echo
+echo "== workstation DNS links =="
+resolvectl status "$WIRED_IFACE" 2>/dev/null | grep -E "Current DNS|DNS Servers" | sed 's/^/  /'
+resolvectl status "$VPN_LINK" 2>/dev/null | grep -E "Current DNS|DNS Domain|DNS Servers" | sed 's/^/  /' || true
+
+echo
+echo "== filtering proof (system resolver) =="
+echo -n "  github.com      → "
+resolvectl query github.com 2>/dev/null | sed -n '1s/^[^:]*: //p' | head -1
+echo -n "  doubleclick.net → "
+out="$(resolvectl query doubleclick.net 2>&1 || true)"
+if echo "$out" | grep -qiE "not found|nxdomain|nodata|no data|0\.0\.0\.0|unknown"; then
+  echo "BLOCKED ✓"
+else
+  echo "NOT BLOCKED ✗ (${out#*: })"
+fi
+
+echo
+echo "== Pi-hole service (via SSH to ${SSH_HOST}) =="
+ssh -o BatchMode=yes -o ConnectTimeout=5 "$SSH_HOST" bash -s <<'REMOTE' 2>&1 | sed 's/^/  /'
+set -uo pipefail
+sudo docker inspect --format 'container: {{.State.Status}} (health {{.State.Health.Status}}), image {{.Config.Image}}' pihole
+sudo docker exec pihole pihole -v 2>/dev/null || true
+sudo bash <<'INNER'
+set -uo pipefail
+PW="$(sed -n 's/^WEBPASSWORD=//p' /opt/pihole/.env | head -1)"
+SID="$(curl -s -X POST 'http://127.0.0.1:8080/api/auth' -H 'Content-Type: application/json' \
+  -d "{\"password\":\"$PW\"}" | jq -r '.session.sid // empty')"
+if [ -n "$SID" ]; then
+  curl -s "http://127.0.0.1:8080/api/stats/summary?sid=$SID" \
+    | jq -r '"gravity: \(.gravity.domains_being_blocked) blocked domains | queries today: \(.queries.total) | blocked today: \(.queries.blocked)"'
+else
+  echo "stats unavailable (API auth failed)"
+fi
+INNER
+REMOTE
+
+echo
+echo "== dashboard =="
+echo "  ssh -L 8080:127.0.0.1:8080 $SSH_HOST   →   http://localhost:8080/admin"
+echo "  admin password (on the Pi, root-only file): sudo grep WEBPASSWORD /opt/pihole/.env"

@@ -332,6 +332,29 @@ else
   warnmsg "cannot verify email-mcp opencode.json entry (node or config missing)"
 fi
 
+# Pi-hole DNS client
+PFAIL=0
+for bin in /usr/local/bin/pihole-on /usr/local/bin/pihole-status /usr/local/bin/pihole-rollback-check; do
+  if [[ -x "$bin" ]]; then pass "$bin installed"; else warnmsg "$bin missing"; PFAIL=1; fi
+done
+if [[ -L /usr/local/bin/pihole-off && "$(readlink /usr/local/bin/pihole-off)" == pihole-on ]]; then
+  pass "pihole-off symlinked to pihole-on"
+else
+  warnmsg "pihole-off missing (expected symlink to pihole-on)"; PFAIL=1
+fi
+[[ -f /etc/pihole-dns.conf ]] && pass "/etc/pihole-dns.conf present" || warnmsg "/etc/pihole-dns.conf missing"
+if grep -q "^Host raspi$" "$HOME/.ssh/config" 2>/dev/null; then
+  pass "ssh alias 'raspi' present"
+else
+  warnmsg "ssh alias 'raspi' missing (dashboard tunnel)"
+fi
+if sudo -n -l -l /usr/bin/nmcli 2>/dev/null | grep -q '!authenticate'; then
+  pass "sudoers drop-in 90-pihole-client grants nmcli (passwordless)"
+else
+  warnmsg "sudoers drop-in 90-pihole-client not active — pihole-on would prompt for a password"
+fi
+(( PFAIL )) && warnmsg "Pi-hole client incomplete — run install/pihole.sh"
+
 # Secret hygiene (paths only, no content)
 [[ -f "$LIVE_OC/service.json" ]] && pass "local OpenCode service.json present (untracked/local secret-bearing file expected)" || true
 [[ -f "$HOME/.config/omniroute/omniroute.env" ]] && warnmsg "private OmniRoute env file exists (ensure chmod 600, never commit)" || pass "no ~/.config/omniroute/omniroute.env found (credentials not configured yet, expected)"

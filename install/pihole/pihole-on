@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# pihole-on / pihole-off — switch this workstation's DNS between the Pi-hole
+# (filtering) and the original DHCP/VPN configuration. Installed by dotfiles
+# install/pihole.sh; pihole-off is a symlink to this file (behavior by name).
+#
+# pihole-on  : point the wired connection at the Pi-hole, divert the VPN
+#              resolver so queries cannot bypass it, verify connectivity AND
+#              filtering, then schedule a one-shot rollback check 15 minutes
+#              out. Rolls back automatically if verification fails.
+# pihole-off : restore the original DNS configuration. Idempotent.
+#
+# Runs as the normal user; privileged bits use sudo with the
+# /etc/sudoers.d/90-pihole-client grant (no password prompt).
+# State per user: ~/.config/pihole-dns/state
+set -euo pipefail
+
+CONF=/etc/pihole-dns.conf
+[ -f "$CONF" ] || { echo "error: missing $CONF" >&2; exit 1; }
+# shellcheck disable=SC1091
+. "$CONF"
+
+: "${PIHOLE_IP:?set PIHOLE_IP in $CONF}"
+: "${WIRED_CONN:?set WIRED_CONN in $CONF}"
+: "${WIRED_IFACE:?set WIRED_IFACE in $CONF}"
+VPN_LINK="${VPN_LINK:-wg0-mullvad}"
+STATE_DIR="$HOME/.config/pihole-dns"
+STATE="$STATE_DIR/state"
+
+# verify() — true when the system resolver both works and is filtered.
+verify() {
+  local ok=1 out
+  resolvectl query github.com >/dev/null 2>&1 || ok=0
+  out="$(resolvectl query doubleclick.net 2>&1 || true)"
+  echo "$out" | grep -qiE "not found|nxdomain|nodata|no data|0\.0\.0\.0|unknown" || ok=0
+  [ "$ok" = 1 ]
+}
+
+vpn_link_up() { resolvectl status "$VPN_LINK" >/dev/null 2>&1; }
+
+apply_pihole() {
+  sudo nmcli connection modify "$WIRED_CONN" \
+    ipv4.ignore-auto-dns yes ipv4.dns "$PIHOLE_IP" \
+    ipv6.ignore-auto-dns yes ipv6.dns ""
+  sudo nmcli device reapply "$WIRED_IFACE" >/dev/null || sudo nmcli connection up "$WIRED_CONN" >/dev/null
+  if vpn_link_up; then
+    # The Mullvad resolver claims the ~. route domain; divert it or DNS queries
+    # would silently bypass the Pi-hole through the VPN.
+    sudo resolvectl domain "$VPN_LINK" '~pihole-off' >/dev/null || true
+    sudo resolvectl default-route "$VPN_LINK" false >/dev/null || true
+  fi
+  sudo resolvectl flush-caches >/dev/null
+}
+
+restore_original() {
+  sudo nmcli connection modify "$WIRED_CONN" \
+    ipv4.ignore-auto-dns no ipv4.dns "" \
+    ipv6.ignore-auto-dns no ipv6.dns ""
+  sudo nmcli device reapply "$WIRED_IFACE" >/dev/null || sudo nmcli connection up "$WIRED_CONN" >/dev/null
+  if vpn_link_up; then
+    sudo resolvectl domain "$VPN_LINK" '~.' >/dev/null || true
+    sudo resolvectl default-route "$VPN_LINK" true >/dev/null || true
+  fi
+  sudo resolvectl flush-caches >/dev/null
+  sudo systemctl stop pihole-dns-rollback.timer >/dev/null 2>&1 || true
+  rm -f "$STATE"
+}
+
+case "${0##*/}" in
+pihole-off)
+  if [ ! -f "$STATE" ]; then
+    echo "Pi-hole DNS is already off."
+    exit 0
+  fi
+  restore_original
+  echo "Pi-hole DNS disabled — original DNS configuration restored."
+  exit 0
+  ;;
+esac
+
+# --- pihole-on ---------------------------------------------------------------
+apply_pihole
+sleep 1 # let resolved settle before verifying
+if ! verify; then
+  echo "verification failed — rolling back" >&2
+  restore_original
+  echo "Pi-hole DNS NOT enabled (original configuration intact)." >&2
+  exit 1
+fi
+
+mkdir -p "$STATE_DIR"
+printf 'enabled_at=%s\npihole_ip=%s\n' "$(date -Is)" "$PIHOLE_IP" > "$STATE"
+# One-shot rollback check 15 minutes out (transient unit, runs as root).
+sudo systemd-run --on-active=15m --unit=pihole-dns-rollback --quiet \
+  /usr/local/bin/pihole-rollback-check "$USER" >/dev/null 2>&1 || true
+
+echo "Pi-hole DNS enabled (server $PIHOLE_IP)."
+echo "  status:     pihole-status"
+echo "  dashboard:  ssh -L 8080:127.0.0.1:8080 ${SSH_HOST:-raspi}  →  http://localhost:8080/admin"
+echo "  disable:    pihole-off   (or automatic rollback in ~15 min if verification fails)"
+exit 0
