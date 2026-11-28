@@ -332,11 +332,13 @@ rejects everyone else, and no router/DHCP settings change.
   127.0.0.1:8080; locally the tunnel binds 18080 because 8080 on this
   workstation belongs to another service. `PIHOLE_UI_PORT` in
   `/etc/pihole-dns.conf` overrides the local port.
-- Password: `pihole-password` changes it interactively (no echo, stdin-only
-  transfer, no history/argv leakage, verifies the login); the web UI (Settings
-  → Web admin password) is the native equivalent. Changes persist across
-  container restarts and reboots — the compose env seeds the password only on
-  first boot. Recovery: `pihole-password` again (no old password needed). The
+- Password: `pihole-password` opens Pi-hole's native interactive `pihole
+  setpassword` over an SSH pseudo-terminal (hidden input at Pi-hole's prompts,
+  nothing in argv/history), then verifies the login and refreshes the Pi's
+  root-only record. The web UI (Settings → Web admin password) is the
+  equivalent native path. Changes persist across container recreation and
+  reboots — the compose environment carries no password (it is seeded only on
+  first boot). Recovery: `pihole-password` again (no old password needed). The
   root-only record is `/opt/pihole/secrets/admin-password` on the Pi.
 
 Installed by `install/pihole.sh` (part of `install/install.sh`; needs your sudo
