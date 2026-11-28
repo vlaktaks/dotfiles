@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# pihole-trust — install the Pi-hole local CA into this workstation's trust
+# stores so the HTTPS dashboard (https://127.0.0.1:18080/admin/) validates
+# without browser warnings.
+#
+# 1. Fetches the CA's PUBLIC certificate from the Pi over SSH (public material
+#    only — no private keys ever leave the Pi).
+# 2. Installs it into Brave/Chromium's NSS store (~/.pki/nssdb) — no root.
+# 3. Installs it into the system trust store (sudo, prompts once).
+# 4. Verifies the chain through the tunnel if one is up.
+#
+# Never disables TLS verification, never uses browser error-override flags.
+set -euo pipefail
+
+CONF=/etc/pihole-dns.conf
+[ -f "$CONF" ] && . "$CONF"
+SSH_HOST="${SSH_HOST:-raspi}"
+LOCAL_PORT="${PIHOLE_UI_PORT:-18080}"
+LOCAL_CA_DIR="$HOME/.local/share/pihole"
+LOCAL_CA="$LOCAL_CA_DIR/ca.crt"
+
+mkdir -p "$LOCAL_CA_DIR"
+echo "fetching the Pi-hole CA public certificate from the Pi..."
+ssh -o BatchMode=yes -o ConnectTimeout=5 "$SSH_HOST" 'cat /opt/pihole/tls/ca.crt' \
+  > "$LOCAL_CA"
+chmod 644 "$LOCAL_CA"
+grep -q "BEGIN CERTIFICATE" "$LOCAL_CA" || { echo "error: not a certificate — aborting" >&2; exit 1; }
+
+# Brave/Chromium (user NSS database)
+if command -v certutil >/dev/null 2>&1; then
+  mkdir -p "$HOME/.pki/nssdb"
+  certutil -d "sql:$HOME/.pki/nssdb" -A -n "Pi-hole local CA" -t "C,," -i "$LOCAL_CA" >/dev/null 2>&1 \
+    && echo "installed into Brave/Chromium trust store (NSS)" \
+    || echo "warning: NSS import failed (try closing Brave and re-running)"
+else
+  echo "warning: certutil not found — install 'nss' (sudo pacman -S nss) and re-run"
+fi
+
+# System trust store (Arch: p11-kit anchors)
+if sudo -n true >/dev/null 2>&1; then
+  sudo trust anchor "$LOCAL_CA" >/dev/null && sudo trust extract-compat >/dev/null \
+    && echo "installed into the system trust store (p11-kit)" \
+    || echo "warning: system trust install failed"
+else
+  echo "installing into the system trust store (sudo will prompt):"
+  sudo trust anchor "$LOCAL_CA" && sudo trust extract-compat \
+    && echo "installed into the system trust store (p11-kit)"
+fi
+
+# Verify through the tunnel if it is up.
+if pihole-ui --status 2>/dev/null | grep -q "tunnel active"; then
+  if curl -fsS --max-time 5 "https://127.0.0.1:$LOCAL_PORT/admin/" -o /dev/null 2>/dev/null; then
+    echo "verified: HTTPS dashboard validates with the system trust store ✓"
+  else
+    echo "warning: validation failed — the tunnel may be down; run pihole-ui first"
+  fi
+else
+  echo "no tunnel up — run 'pihole-ui' to open the dashboard (it will validate the certificate)"
+fi
+
+echo "CA public certificate kept at $LOCAL_CA (public; the CA private key stays on the Pi)"

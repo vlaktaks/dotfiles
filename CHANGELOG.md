@@ -63,3 +63,8 @@
   - `pihole-password`: interactive, no-echo password change via the supported `pihole setpassword`; the password travels over SSH via stdin only (never argv, history, or logs), sudo on the Pi prompts interactively (no passwordless write path), and the result is verified through the API without printing it. Also refreshes the Pi's root-only `/opt/pihole/secrets/admin-password` record.
 
 - **`pihole-password` reworked**: runs Pi-hole's native `pihole setpassword` interactively over an SSH pseudo-terminal (`-t`) with a container tty (`-it`) — the user types at Pi-hole's hidden prompts, nothing ever lands in argv or history. Afterwards a single hidden re-entry verifies the login (stdin-only API call) and refreshes the root-only `/opt/pihole/secrets/admin-password` record. Clear hints when the Pi container still carries the legacy environment override.
+
+- **HTTPS dashboard + `pihole-trust`**:
+  - `pihole-ui` now opens `https://127.0.0.1:18080/admin/` through the loopback-only tunnel (`127.0.0.1:18080 → Pi 127.0.0.1:8443`); TLS is validated normally via the system store, with an explicit local-CA fallback (no insecure bypass flags) and clear hints when trust is missing.
+  - `pihole-trust` fetches the Pi-hole CA's **public** certificate over SSH and installs it into the system store (p11-kit anchors) and Brave/Chromium's NSS database (`certutil`); private keys never leave the Pi.
+  - Installer installs `pihole-trust` and records `PIHOLE_REMOTE_PORT="8443"`; `pihole-status` shows the HTTPS URL and trust hint.
