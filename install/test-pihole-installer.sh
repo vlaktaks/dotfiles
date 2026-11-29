@@ -52,7 +52,7 @@ fi
 rm -f "$LOGF"
 H="$TMP/home"; mkdir -p "$H" "$TMP/bin" "$TMP/sbin"
 OUT="$(FAKE_ID=1000 HOME="$H" XDG_RUNTIME_DIR= PIHOLE_BIN_DIR="$TMP/bin" \
-  PIHOLE_SBIN_DIR="$TMP/sbin" PIHOLE_CONF="$TMP/pihole-dns.conf" \
+  PIHOLE_SBIN_DIR="$TMP/sbin" PIHOLE_CONF="$TMP/pihole-dns.conf" PIHOLE_LEGACY_BIN_DIR="$TMP/legacy" \
   bash "$INST" "$REPO_ROOT" 2>&1 || true)"
 if [ -f "$H/.config/systemd/user/pihole-dns-guard.service" ] \
    && [ -f "$H/.config/systemd/user/pihole-dns-guard.timer" ] \
@@ -100,7 +100,7 @@ fi
 # --- Test D: port/SSH overrides reach BOTH the config and the tunnel unit --------
 H2="$TMP/hd"; mkdir -p "$H2" "$TMP/bin2" "$TMP/sbin2"
 OUT="$(FAKE_ID=1000 HOME="$H2" XDG_RUNTIME_DIR= PIHOLE_BIN_DIR="$TMP/bin2" \
-  PIHOLE_SBIN_DIR="$TMP/sbin2" PIHOLE_CONF="$TMP/d.conf" \
+  PIHOLE_SBIN_DIR="$TMP/sbin2" PIHOLE_CONF="$TMP/d.conf" PIHOLE_LEGACY_BIN_DIR="$TMP/legacy" \
   PIHOLE_UI_PORT=18081 PIHOLE_REMOTE_PORT=8444 PIHOLE_SSH_HOST="jp@10.0.0.9" \
   bash "$INST" "$REPO_ROOT" 2>&1 || true)"
 if grep -q 'PIHOLE_UI_PORT="18081"' "$TMP/d.conf" \
@@ -121,7 +121,7 @@ PIHOLE_UI_PORT="18083"
 PIHOLE_REMOTE_PORT="8443"
 EOF
 OUT="$(FAKE_ID=1000 HOME="$H3" XDG_RUNTIME_DIR= PIHOLE_BIN_DIR="$TMP/bin3" \
-  PIHOLE_SBIN_DIR="$TMP/sbin3" PIHOLE_CONF="$TMP/e.conf" \
+  PIHOLE_SBIN_DIR="$TMP/sbin3" PIHOLE_CONF="$TMP/e.conf" PIHOLE_LEGACY_BIN_DIR="$TMP/legacy" \
   bash "$INST" "$REPO_ROOT" 2>&1 || true)"
 if grep -q -- '-L 127.0.0.1:18083:127.0.0.1:8443' "$H3/.config/systemd/user/pihole-ui-tunnel.service"; then
   ok "existing conf: unit reuses the configured ports (no split)"
@@ -131,7 +131,7 @@ fi
 # Idempotent re-run: identical rendered unit → no restart of the tunnel.
 rm -f "$LOGF"
 OUT="$(FAKE_ID=1000 HOME="$H3" XDG_RUNTIME_DIR= PIHOLE_BIN_DIR="$TMP/bin3" \
-  PIHOLE_SBIN_DIR="$TMP/sbin3" PIHOLE_CONF="$TMP/e.conf" \
+  PIHOLE_SBIN_DIR="$TMP/sbin3" PIHOLE_CONF="$TMP/e.conf" PIHOLE_LEGACY_BIN_DIR="$TMP/legacy" \
   bash "$INST" "$REPO_ROOT" 2>&1 || true)"
 if ! grep -q "restart pihole-ui-tunnel" "$LOGF"; then
   ok "idempotent re-run: unchanged unit is not restarted"
@@ -143,13 +143,28 @@ rm -f "$LOGF"
 echo "# stale unit from an older install" > "$H3/.config/systemd/user/pihole-ui-tunnel.service"
 touch "$TMP/tunnel-active" # the tunnel service is running with the stale unit
 OUT="$(FAKE_ID=1000 HOME="$H3" XDG_RUNTIME_DIR= PIHOLE_BIN_DIR="$TMP/bin3" \
-  PIHOLE_SBIN_DIR="$TMP/sbin3" PIHOLE_CONF="$TMP/e.conf" \
+  PIHOLE_SBIN_DIR="$TMP/sbin3" PIHOLE_CONF="$TMP/e.conf" PIHOLE_LEGACY_BIN_DIR="$TMP/legacy" \
   FAKE_ACTIVE_FILE="$TMP/tunnel-active" \
   bash "$INST" "$REPO_ROOT" 2>&1 || true)"
 if grep -q "restart pihole-ui-tunnel" "$LOGF"; then
   ok "changed unit: the active tunnel is restarted with the new settings"
 else
   bad "changed unit: tunnel not restarted"
+fi
+
+# --- Test F: legacy /usr/local/bin copies are backed up and removed ---------------
+mkdir -p "$TMP/legacy" "$TMP/bin4" "$TMP/sbin4"
+printf '#!/usr/bin/env bash\necho legacy\n' > "$TMP/legacy/pihole-on"
+printf '#!/usr/bin/env bash\necho legacy\n' > "$TMP/legacy/pihole-status"
+OUT="$(FAKE_ID=1000 HOME="$TMP/hf" XDG_RUNTIME_DIR= PIHOLE_BIN_DIR="$TMP/bin4" \
+  PIHOLE_SBIN_DIR="$TMP/sbin4" PIHOLE_CONF="$TMP/f.conf" \
+  PIHOLE_LEGACY_BIN_DIR="$TMP/legacy" \
+  bash "$INST" "$REPO_ROOT" 2>&1 || true)"
+if [ ! -e "$TMP/legacy/pihole-on" ] && [ ! -e "$TMP/legacy/pihole-status" ] \
+   && ls "$TMP/hf/backups/pihole-legacy-"*/pihole-on >/dev/null 2>&1; then
+  ok "legacy migration: /usr/local/bin-era copies backed up and removed"
+else
+  bad "legacy migration (remaining: $(ls "$TMP/legacy" 2>/dev/null | tr '\n' ' '))"
 fi
 
 echo

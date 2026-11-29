@@ -95,6 +95,11 @@ if [ "${FAKE_SSH_MARKER_DEL:-0}" = 1 ]; then
   g="$HOME/.config/pihole-dns/guard"
   [ -f "$g" ] && sed -i '/^rolled_back_at=/d' "$g"
 fi
+if [ "${FAKE_SSH_HOSTKEY:-0}" = 1 ]; then
+  echo "@@@@@ REMOTE HOST IDENTIFICATION HAS CHANGED! @@@@@"
+  echo "Host key verification failed." >&2
+  exit 255
+fi
 if [ "${FAKE_SSH_EXIT:-0}" = 0 ]; then
   echo 'container: running (health healthy), image pihole/pihole@sha256:test'
 fi
@@ -360,6 +365,25 @@ rc=$(run_guard)
 [ "$rc" = 0 ] && logged "pihole-on-called flag=1" \
   && ok "re-enable runs pihole-on with PIHOLE_GUARD_REENABLE=1 (inside the lock)" \
   || bad "re-enable flag (rc=$rc)"
+
+# --- 18. host-key mismatch: fail-closed with a throttled notification ---------------
+newhome
+guard_file "rolled_back_at=$(( $(date +%s) - 100 ))"
+export FAKE_SSH_HOSTKEY=1
+rc=$(run_guard)
+unset FAKE_SSH_HOSTKEY
+[ "$rc" = 0 ] && ! logged "pihole-on-called" \
+  && logged "notify-send -a pihole-dns Pi-hole: SSH host key changed" \
+  && ok "host-key mismatch: no re-enable, one actionable notification" \
+  || bad "host-key mismatch (rc=$rc)"
+sed -i "s/^rolled_back_at=.*/rolled_back_at=$(( $(date +%s) - 100 ))/" "$H/.config/pihole-dns/guard"
+rm -f "$LOGF"; : > "$LOGF"
+export FAKE_SSH_HOSTKEY=1
+rc=$(run_guard)
+unset FAKE_SSH_HOSTKEY
+n=$(count_log "notify-send -a pihole-dns Pi-hole: SSH host key changed")
+[ "$n" = 0 ] && ok "host-key notification is throttled (1/hour)" \
+  || bad "host-key throttle (count=$n)"
 
 echo
 echo "passed=$PASS failed=$FAIL"

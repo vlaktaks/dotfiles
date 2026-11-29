@@ -42,7 +42,11 @@ fi
 
 SRC="$REPO_ROOT/install/pihole"
 # Overridable install locations (used by the regression tests).
-BIN="${PIHOLE_BIN_DIR:-/usr/local/bin}"
+# User-level scripts live in the user's bin dir (no sudo for routine
+# updates); ONLY the two fixed-operation wrappers are root-owned, in $SBIN,
+# behind the sudoers drop-in. Privileged surface stays out of user-writable
+# directories.
+BIN="${PIHOLE_BIN_DIR:-$HOME/.local/bin}"
 SBIN="${PIHOLE_SBIN_DIR:-/usr/local/sbin}"
 CONF_PATH="${PIHOLE_CONF:-/etc/pihole-dns.conf}"
 
@@ -59,17 +63,42 @@ if ! have_cmd nmcli || ! have_cmd resolvectl; then
   exit 1
 fi
 
-sudo install -m 0755 "$SRC/pihole-on" "$BIN/pihole-on"
-sudo ln -sfn pihole-on "$BIN/pihole-off"
-sudo install -m 0755 "$SRC/pihole-status" "$BIN/pihole-status"
-sudo install -m 0755 "$SRC/pihole-dns-guard" "$BIN/pihole-dns-guard"
-sudo install -m 0755 "$SRC/pihole-ui" "$BIN/pihole-ui"
-sudo install -m 0755 "$SRC/pihole-password" "$BIN/pihole-password"
-sudo install -m 0755 "$SRC/pihole-trust" "$BIN/pihole-trust"
+mkdir -p "$BIN"
+install -m 0755 "$SRC/pihole-on" "$BIN/pihole-on"
+ln -sfn pihole-on "$BIN/pihole-off"
+install -m 0755 "$SRC/pihole-status" "$BIN/pihole-status"
+install -m 0755 "$SRC/pihole-dns-guard" "$BIN/pihole-dns-guard"
+install -m 0755 "$SRC/pihole-ui" "$BIN/pihole-ui"
+install -m 0755 "$SRC/pihole-password" "$BIN/pihole-password"
+install -m 0755 "$SRC/pihole-trust" "$BIN/pihole-trust"
 sudo install -m 0755 "$SRC/sbin/pihole-dns-apply" "$SBIN/pihole-dns-apply"
 sudo install -m 0755 "$SRC/sbin/pihole-dns-restore" "$SBIN/pihole-dns-restore"
 ok "installed pihole-on / pihole-off / pihole-status / pihole-dns-guard / pihole-ui / pihole-password / pihole-trust → $BIN"
 ok "installed root wrappers pihole-dns-apply / pihole-dns-restore → $SBIN"
+
+# One-time migration: older installs put the user-level scripts in
+# /usr/local/bin (root-owned). The canonical home is now $BIN. Back up and
+# remove the legacy copies so PATH ordering can never select an obsolete
+# script again. Skipped when $BIN already IS the legacy dir (tests).
+LEGACY_BIN="${PIHOLE_LEGACY_BIN_DIR:-/usr/local/bin}"
+if [ "$BIN" != "$LEGACY_BIN" ] && [ -d "$LEGACY_BIN" ]; then
+  LEGACY_FILES="pihole-on pihole-off pihole-status pihole-dns-guard pihole-ui pihole-password pihole-trust"
+  HAVE_LEGACY=0
+  for f in $LEGACY_FILES; do
+    [ -e "$LEGACY_BIN/$f" ] && HAVE_LEGACY=1 && break
+  done
+  if [ "$HAVE_LEGACY" = 1 ]; then
+    LEGACY_BK="$HOME/backups/pihole-legacy-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$LEGACY_BK"
+    for f in $LEGACY_FILES; do
+      [ -e "$LEGACY_BIN/$f" ] || continue
+      cp -a "$LEGACY_BIN/$f" "$LEGACY_BK/$f" 2>/dev/null || true
+      sudo rm -f "$LEGACY_BIN/$f" >/dev/null 2>&1 || \
+        warn "could not remove legacy $LEGACY_BIN/$f (sudo unavailable?) — it stays, but $BIN takes precedence"
+    done
+    ok "migrated legacy /usr/local/bin copies → backup: $LEGACY_BK"
+  fi
+fi
 
 # Root-owned client config. Values are quoted: this file is sourced by shells.
 # Effective tunnel settings are resolved ONCE (explicit env override wins,

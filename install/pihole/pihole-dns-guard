@@ -194,8 +194,14 @@ fi
 # direct DNS probes even when the Pi is fine, so the gate is SSH; the Pi's
 # read-only pihole-stats output must show a healthy container.
 out="$(timeout "$PROBE_TIMEOUT" ssh -o BatchMode=yes -o ConnectTimeout=5 "$SSH_HOST" \
-    'sudo -n /usr/local/sbin/pihole-stats' 2>/dev/null || true)"
+    'sudo -n /usr/local/sbin/pihole-stats' 2>&1 || true)"
 if ! echo "$out" | grep -q 'container: running (health healthy)'; then
+  # A genuine host-key mismatch stays fail-closed; surface it once per hour
+  # instead of failing silently (the tunnel service retries with backoff).
+  if echo "$out" | grep -q "REMOTE HOST IDENTIFICATION HAS CHANGED"; then
+    log "SSH host key mismatch — refusing to reconnect (fail-closed)"
+    notify hostkey "Pi-hole: SSH host key changed — verify the key, then run: ssh-keygen -R 192.168.1.37"
+  fi
   lock_acquire
   [ -n "$(guard_state_get rolled_back_at)" ] && guard_state_set rolled_back_at "$now"
   lock_release # retry after the next cooldown (unless a manual off canceled it)

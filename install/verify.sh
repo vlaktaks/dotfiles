@@ -332,13 +332,17 @@ else
   warnmsg "cannot verify email-mcp opencode.json entry (node or config missing)"
 fi
 
-# Pi-hole DNS client
+# Pi-hole DNS client — user-level scripts live in ~/.local/bin (canonical),
+# the fixed-operation wrappers stay root-owned in /usr/local/sbin.
 PFAIL=0
-for bin in /usr/local/bin/pihole-on /usr/local/bin/pihole-status /usr/local/bin/pihole-dns-guard \
-           /usr/local/bin/pihole-ui /usr/local/bin/pihole-password /usr/local/bin/pihole-trust \
+for bin in "$HOME/.local/bin/pihole-on" "$HOME/.local/bin/pihole-status" "$HOME/.local/bin/pihole-dns-guard" \
+           "$HOME/.local/bin/pihole-ui" "$HOME/.local/bin/pihole-password" "$HOME/.local/bin/pihole-trust" \
            /usr/local/sbin/pihole-dns-apply /usr/local/sbin/pihole-dns-restore; do
   if [[ -x "$bin" ]]; then pass "$bin installed"; else warnmsg "$bin missing"; PFAIL=1; fi
 done
+if ls /usr/local/bin/pihole-* >/dev/null 2>&1; then
+  warnmsg "legacy /usr/local/bin/pihole-* copies still present — re-run install/pihole.sh to migrate"
+fi
 # The user unit's ExecStart is authoritative; it may point at a user-local
 # guard copy (~/.local/bin) installed without sudo between installer runs.
 if exec_bin="$(systemctl --user show -p ExecStart --value pihole-dns-guard.service 2>/dev/null \
@@ -349,7 +353,7 @@ if exec_bin="$(systemctl --user show -p ExecStart --value pihole-dns-guard.servi
     warnmsg "guard unit ExecStart target missing or unexpected: ${exec_bin:-<none>}"; PFAIL=1
   fi
 fi
-if [[ -L /usr/local/bin/pihole-off && "$(readlink /usr/local/bin/pihole-off)" == pihole-on ]]; then
+if [[ -L "$HOME/.local/bin/pihole-off" && "$(readlink "$HOME/.local/bin/pihole-off")" == pihole-on ]]; then
   pass "pihole-off symlinked to pihole-on"
 else
   warnmsg "pihole-off missing (expected symlink to pihole-on)"; PFAIL=1

@@ -348,10 +348,15 @@ rejects everyone else, and no router/DHCP settings change.
   Recovery: `pihole-password` again (no old password needed).
 
 Installed by `install/pihole.sh` (part of `install/install.sh`; needs your sudo
-password once, at install time). Privileged work is confined to two root-owned
-wrappers, `/usr/local/sbin/pihole-dns-apply` and `pihole-dns-restore` (fixed
-operations, values from the root-owned `/etc/pihole-dns.conf`); a passwordless
-sudoers drop-in grants only those two paths:
+password once, at install time). The user-level scripts (`pihole-on/off`,
+`pihole-status`, `pihole-dns-guard`, `pihole-ui`, `pihole-password`,
+`pihole-trust`) live in `~/.local/bin` (canonical, no sudo for updates; the
+installer migrates any older `/usr/local/bin` copies into
+`~/backups/pihole-legacy-*/` and removes them). Privileged work is confined
+to two root-owned wrappers, `/usr/local/sbin/pihole-dns-apply` and
+`pihole-dns-restore` (fixed operations, values from the root-owned
+`/etc/pihole-dns.conf`); a passwordless sudoers drop-in grants only those
+two paths:
 
 ```bash
 sudo visudo -f /etc/sudoers.d/90-pihole-client

@@ -60,6 +60,16 @@ cat > "$SHIM/sleep" <<'EOF'
 #!/usr/bin/env bash
 exit 0
 EOF
+# journalctl shim: FAKE_JOURNAL_HOSTKEY=1 reports a host-key mismatch in the
+# tunnel's recent log (as a real changed key would).
+cat > "$SHIM/journalctl" <<'EOF'
+#!/usr/bin/env bash
+if [ "${FAKE_JOURNAL_HOSTKEY:-0}" = 1 ]; then
+  echo "REMOTE HOST IDENTIFICATION HAS CHANGED!"
+  echo "Host key verification failed."
+fi
+exit 0
+EOF
 chmod 755 "$SHIM"/*
 export PATH="$SHIM:$PATH"
 H="$TMP/home"; mkdir -p "$H/.local/share/pihole"
@@ -156,6 +166,16 @@ unset FAKE_SYSTEMCTL_FAIL
 [ "$rc" = 1 ] && grep -q "could not enable/start" "$TMP/out" \
   && ok "open: non-zero exit + message when enable --now fails" \
   || bad "open systemctl failure (rc=$rc, out=$(cat "$TMP/out"))"
+
+# --- 8. host-key mismatch in the tunnel log → targeted diagnostic ------------------
+rm -f "$LOGF"; : > "$LOGF"
+export FAKE_HTTPS_OK=0 FAKE_JOURNAL_HOSTKEY=1
+rc=$(run)
+unset FAKE_HTTPS_OK FAKE_JOURNAL_HOSTKEY
+[ "$rc" = 1 ] && grep -q "SSH host key changed" "$TMP/out" \
+  && grep -q "ssh-keygen -R" "$TMP/out" \
+  && ok "open: host-key mismatch produces a targeted, actionable hint" \
+  || bad "open host-key hint (rc=$rc, out=$(cat "$TMP/out"))"
 
 echo
 echo "passed=$PASS failed=$FAIL"

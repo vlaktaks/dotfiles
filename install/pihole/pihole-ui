@@ -77,7 +77,13 @@ while true; do
 done
 if [ "$ok" != 1 ]; then
   echo "error: dashboard not reachable at $URL" >&2
-  echo "hint: check the Pi and the tunnel: pihole-status; pihole-ui --status" >&2
+  if journalctl --user -u pihole-ui-tunnel.service -n 30 --no-pager 2>/dev/null \
+      | grep -q "REMOTE HOST IDENTIFICATION HAS CHANGED"; then
+    echo "hint: SSH host key changed — verify the new key, then run:" >&2
+    echo "      ssh-keygen -R 192.168.1.37 && ssh raspi true   (see raspi-config docs/pihole.md)" >&2
+  else
+    echo "hint: check the Pi and the tunnel: pihole-status; pihole-ui --status" >&2
+  fi
   exit 1
 fi
 
