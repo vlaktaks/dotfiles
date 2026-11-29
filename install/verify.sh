@@ -381,6 +381,18 @@ if systemctl --user is-enabled pihole-dns-guard.timer >/dev/null 2>&1 \
 else
   warnmsg "pihole-dns-guard.timer not enabled — install/pihole.sh enables it"
 fi
+if [ -f "$HOME/.config/systemd/user/pihole-ui-tunnel.service" ] \
+   && grep -q -- '-L 127.0.0.1:' "$HOME/.config/systemd/user/pihole-ui-tunnel.service" \
+   && grep -q 'Restart=on-failure' "$HOME/.config/systemd/user/pihole-ui-tunnel.service"; then
+  pass "pihole-ui-tunnel.service installed (loopback-only, supervised restart)"
+else
+  warnmsg "pihole-ui-tunnel.service missing or malformed — re-run install/pihole.sh"
+fi
+if systemctl --user is-enabled pihole-ui-tunnel.service >/dev/null 2>&1; then
+  pass "pihole-ui-tunnel.service enabled (user unit)"
+else
+  warnmsg "pihole-ui-tunnel.service not enabled — install/pihole.sh enables it"
+fi
 if grep -q "^Host raspi$" "$HOME/.ssh/config" 2>/dev/null; then
   pass "ssh alias 'raspi' present"
 else

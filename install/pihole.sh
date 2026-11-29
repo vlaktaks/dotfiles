@@ -36,7 +36,8 @@ fi
 # through the runtime-directory socket. Set the standard location when the
 # environment is missing it (never fabricate DBus addresses).
 if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
-  export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+  XDG_RUNTIME_DIR="/run/user/$(id -u)"
+  export XDG_RUNTIME_DIR
 fi
 
 SRC="$REPO_ROOT/install/pihole"
@@ -50,6 +51,8 @@ PIHOLE_SSH_HOST="${PIHOLE_SSH_HOST:-jp@192.168.1.37}"
 PIHOLE_WIRED_CONN="${PIHOLE_WIRED_CONN:-Wired connection 1}"
 PIHOLE_WIRED_IFACE="${PIHOLE_WIRED_IFACE:-enp42s0}"
 PIHOLE_VPN_LINK="${PIHOLE_VPN_LINK:-wg0-mullvad}"
+PIHOLE_UI_PORT="${PIHOLE_UI_PORT:-18080}"
+PIHOLE_REMOTE_PORT="${PIHOLE_REMOTE_PORT:-8443}"
 
 if ! have_cmd nmcli || ! have_cmd resolvectl; then
   err "nmcli/resolvectl not found — cannot install Pi-hole DNS client"
@@ -106,12 +109,22 @@ fi
 # Guard timer (user unit): rollback + VPN-drift protection, no root needed.
 UDIR="$HOME/.config/systemd/user"
 mkdir -p "$UDIR"
-sed "s|/usr/local/bin/pihole-dns-guard|$BIN/pihole-dns-guard|" \
-  "$SRC/systemd/pihole-dns-guard.service" > "$UDIR/pihole-dns-guard.service"
+sed -e "s|/usr/local/bin/pihole-dns-guard|$BIN/pihole-dns-guard|" \
+    -e "s|@BINDIR@|$BIN|" \
+    "$SRC/systemd/pihole-dns-guard.service" > "$UDIR/pihole-dns-guard.service"
 cp "$SRC/systemd/pihole-dns-guard.timer" "$UDIR/pihole-dns-guard.timer"
 systemctl --user daemon-reload
 systemctl --user enable --now pihole-dns-guard.timer >/dev/null
 ok "enabled pihole-dns-guard.timer (user unit, every 5 min + 2 min after boot)"
+
+# Dashboard tunnel (user unit, loopback-only, supervised): reconnects by
+# itself after Pi/workstation reboots and network interruptions.
+sed -e "s|@LOCAL_PORT@|$PIHOLE_UI_PORT|" \
+    -e "s|@REMOTE_PORT@|$PIHOLE_REMOTE_PORT|" \
+    "$SRC/systemd/pihole-ui-tunnel.service" > "$UDIR/pihole-ui-tunnel.service"
+systemctl --user daemon-reload
+systemctl --user enable --now pihole-ui-tunnel.service >/dev/null
+ok "enabled pihole-ui-tunnel.service (user unit, supervised SSH tunnel, loopback only)"
 
 # Clean artifacts of an accidental root run (exact-content match only — never
 # touch files that differ). Best-effort; runs only when sudo is available.

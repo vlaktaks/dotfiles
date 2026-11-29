@@ -328,8 +328,11 @@ rejects everyone else, and no router/DHCP settings change.
   container health/gravity stats. Never prints credentials.
 - Dashboard: `pihole-ui` opens `https://127.0.0.1:18080/admin/` through a
   loopback-only SSH tunnel to the Pi's HTTPS port (127.0.0.1:8443, FTL-native
-  TLS with a local CA). Reuses the tunnel on repeat runs (`pihole-ui
-  --status`/`--close`). Run `pihole-trust` once to install the local CA into
+  TLS with a local CA). The tunnel is a supervised user service
+  (`pihole-ui-tunnel.service`, enabled at login): it reconnects by itself
+  after Pi reboots, network interruptions and workstation reboots, and
+  protects against duplicate tunnel processes. `pihole-ui --status`/`--close`
+  inspect and stop it. Run `pihole-trust` once to install the local CA into
   the system + Brave trust stores (public cert only; TLS validation is never
   disabled). Locally the tunnel binds 18080 because 8080 on this workstation
   belongs to another service; `PIHOLE_UI_PORT`/`PIHOLE_REMOTE_PORT` in

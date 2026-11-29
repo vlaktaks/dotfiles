@@ -3,4 +3,7 @@ Description=Pi-hole DNS guard check
 
 [Service]
 Type=oneshot
+# @BINDIR@ first: the guard's pihole-on/pihole-off calls must use the same
+# versions the installer deployed (substituted by install/pihole.sh).
+Environment=PATH=@BINDIR@:/usr/local/sbin:/usr/bin:/bin
 ExecStart=/usr/local/bin/pihole-dns-guard

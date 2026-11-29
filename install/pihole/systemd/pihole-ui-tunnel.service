@@ -1,0 +1,27 @@
+[Unit]
+Description=Pi-hole dashboard SSH tunnel (loopback only)
+
+[Service]
+Type=simple
+# -N: no remote command; -T: no pty. BatchMode: never prompt (key auth only).
+# ExitOnForwardFailure: a port conflict is a hard error, not a silent
+# half-open tunnel. ServerAliveInterval/CountMax detect a dead peer (e.g. a
+# Pi reboot) within ~45 s and exit, which triggers the restart below.
+# Both ends bind loopback: the dashboard is never exposed to the LAN.
+ExecStart=/usr/bin/ssh -N -T \
+  -o BatchMode=yes \
+  -o ExitOnForwardFailure=yes \
+  -o ServerAliveInterval=15 \
+  -o ServerAliveCountMax=3 \
+  -o ConnectTimeout=10 \
+  -L 127.0.0.1:@LOCAL_PORT@:127.0.0.1:@REMOTE_PORT@ \
+  raspi
+# Auto-recovery: restart whenever the connection drops (Pi reboot, network
+# interruption). No rate limit — the Pi may stay down for a long time; one
+# connection attempt every 8 s is negligible load.
+Restart=on-failure
+RestartSec=8
+StartLimitIntervalSec=0
+
+[Install]
+WantedBy=default.target

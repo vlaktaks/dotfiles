@@ -61,6 +61,20 @@ if [ -f "$H/.config/systemd/user/pihole-dns-guard.service" ] \
 else
   bad "normal user: units missing or wrong owner"
 fi
+if [ -f "$H/.config/systemd/user/pihole-ui-tunnel.service" ] \
+   && grep -q 'WantedBy=default.target' "$H/.config/systemd/user/pihole-ui-tunnel.service" \
+   && grep -q -- '-L 127.0.0.1:18080:127.0.0.1:8443' "$H/.config/systemd/user/pihole-ui-tunnel.service" \
+   && grep -q 'Restart=on-failure' "$H/.config/systemd/user/pihole-ui-tunnel.service" \
+   && grep -q 'StartLimitIntervalSec=0' "$H/.config/systemd/user/pihole-ui-tunnel.service"; then
+  ok "normal user: tunnel unit installed with loopback-only forwarding + auto-restart"
+else
+  bad "normal user: tunnel unit missing or wrong content"
+fi
+if grep -q "systemctl --user enable --now pihole-ui-tunnel.service" "$LOGF"; then
+  ok "normal user: tunnel unit enabled as a user unit"
+else
+  bad "normal user: tunnel unit enable call missing"
+fi
 if grep -q "^Host raspi$" "$H/.ssh/config" 2>/dev/null; then
   ok "normal user: ssh alias in the user's config"
 else
