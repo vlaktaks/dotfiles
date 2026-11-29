@@ -28,11 +28,29 @@ EOF
 export PATH="$SHIM:$PATH"
 unset SSH_HOST 2>/dev/null || true
 
-# 1. static: the PTY must be allocated and stdin never captured
-if grep -q "ssh -t" "$PW" && ! grep -qE "<<|2>&1|read -r? -s" "$PW"; then
-  ok "PTY preserved: ssh -t, no heredoc/pipe/capture of stdin"
+# 1. the PTY must be allocated by the ACTUAL invocation (not a comment) and
+#    stdin never captured
+if grep -qE 'ssh -t "\$SSH_HOST"' "$PW" && ! grep -qE "<<|read -r? -s" "$PW"; then
+  ok "PTY preserved: real ssh -t invocation, no heredoc/pipe/capture of stdin"
 else
   bad "PTY preservation (script feeds stdin or lacks -t)"
+fi
+
+# 1b. the shim must actually receive -t (and the remote command) from the run
+rm -f "$TMP/log"
+make_ssh 0
+bash "$PW" </dev/null >/dev/null 2>&1 || true
+if grep -q -- "-t" "$TMP/log" && grep -q "pihole setpassword" "$TMP/log"; then
+  ok "ssh invoked with -t and the native setpassword command"
+else
+  bad "ssh argv (log: $(cat "$TMP/log"))"
+fi
+
+# 1c. the record removal must be ordered AFTER the password change
+if awk '/pihole setpassword/{seen=1} seen && /rm -f .opt.pihole.secrets.admin-password/{print "OK"; exit}' "$PW" | grep -q OK; then
+  ok "record removal ordered after a successful setpassword"
+else
+  bad "ordering: record removal not after setpassword"
 fi
 
 # 2. remote success (rc 0) → success message, exit 0

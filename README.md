@@ -335,13 +335,14 @@ rejects everyone else, and no router/DHCP settings change.
   belongs to another service; `PIHOLE_UI_PORT`/`PIHOLE_REMOTE_PORT` in
   `/etc/pihole-dns.conf` override the ports.
 - Password: `pihole-password` opens Pi-hole's native interactive `pihole
-  setpassword` over an SSH pseudo-terminal (hidden input at Pi-hole's prompts,
-  nothing in argv/history), then verifies the login and refreshes the Pi's
-  root-only record. The web UI (Settings → Web admin password) is the
-  equivalent native path. Changes persist across container recreation and
-  reboots — the compose environment carries no password (it is seeded only on
-  first boot). Recovery: `pihole-password` again (no old password needed). The
-  root-only record is `/opt/pihole/secrets/admin-password` on the Pi.
+  setpassword` over a real SSH pseudo-terminal (sudo authenticates first,
+  hidden input at Pi-hole's prompts, nothing in argv/history; exit status
+  propagated — success is never reported on failure or cancellation). The web
+  UI (Settings → Web admin password) is the equivalent native path. Changes
+  persist across container recreation and reboots — the compose environment
+  carries no password (it is seeded only on first boot via a temporary,
+  trap-cleaned override) and **no plaintext password record exists anywhere**.
+  Recovery: `pihole-password` again (no old password needed).
 
 Installed by `install/pihole.sh` (part of `install/install.sh`; needs your sudo
 password once, at install time). Privileged work is confined to two root-owned
