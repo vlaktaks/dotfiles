@@ -357,16 +357,23 @@ sudo visudo -f /etc/sudoers.d/90-pihole-client
 
 A user-level guard timer (`pihole-dns-guard.timer`, every 5 min + 2 min after
 boot) keeps the setup honest: it re-diverts the Mullvad resolver when the VPN
-reclaims the `~.` route domain after a reconnect/reboot, and it rolls the DNS
-configuration back automatically (with a desktop notification) if connectivity
-or filtering breaks. `pihole-off` always restores the DHCP/VPN configuration,
-even when the switch looks off — so there is always a working recovery path.
+reclaims the `~.` route domain after a reconnect/reboot; it waits for the
+wired link to come up before judging the Pi-hole (the timer can fire before
+the network is ready — the 2026-11-29 boot race that wrongly rolled back a
+healthy setup); it absorbs transient outages with retries (a Pi-hole reboot
+passes unnoticed); and only then rolls the DNS configuration back with a
+desktop notification (throttled to one per hour). After a guard rollback it
+probes the Pi over SSH every 15 minutes and re-enables filtering
+automatically once Pi-hole is healthy again (`pihole-on` self-verifies before
+committing). A manual `pihole-off` is never overridden. `pihole-off` always
+restores the DHCP/VPN configuration, even when the switch looks off — so
+there is always a working recovery path.
 
-Notes: re-run `pihole-on` after the Mullvad tunnel reconnects (it re-claims `~.`;
-the command is idempotent — the guard timer also re-applies the divert). If
-`omarchy dns Cloudflare|Google|Custom` was used, the NM global-DNS drop-in
-overrides `pihole-on` — run `omarchy dns DHCP` first (`pihole-status` warns
-about this). Full deployment details live in the `raspi-config` repo
+Notes: the guard timer heals VPN reconnects itself — manually re-running
+`pihole-on` is optional (it is idempotent). If `omarchy dns
+Cloudflare|Google|Custom` was used, the NM global-DNS drop-in overrides
+`pihole-on` — run `omarchy dns DHCP` first (`pihole-status` warns about
+this). Full deployment details live in the `raspi-config` repo
 (`docs/pihole.md`).
 
 ## Updating upstream tools and skills
