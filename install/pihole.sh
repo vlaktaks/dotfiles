@@ -47,12 +47,12 @@ SBIN="${PIHOLE_SBIN_DIR:-/usr/local/sbin}"
 CONF_PATH="${PIHOLE_CONF:-/etc/pihole-dns.conf}"
 
 PIHOLE_IP="${PIHOLE_IP:-192.168.1.37}"
-PIHOLE_SSH_HOST="${PIHOLE_SSH_HOST:-jp@192.168.1.37}"
+PIHOLE_SSH_HOST="${PIHOLE_SSH_HOST:-}"
 PIHOLE_WIRED_CONN="${PIHOLE_WIRED_CONN:-Wired connection 1}"
 PIHOLE_WIRED_IFACE="${PIHOLE_WIRED_IFACE:-enp42s0}"
 PIHOLE_VPN_LINK="${PIHOLE_VPN_LINK:-wg0-mullvad}"
-PIHOLE_UI_PORT="${PIHOLE_UI_PORT:-18080}"
-PIHOLE_REMOTE_PORT="${PIHOLE_REMOTE_PORT:-8443}"
+PIHOLE_UI_PORT="${PIHOLE_UI_PORT:-}"
+PIHOLE_REMOTE_PORT="${PIHOLE_REMOTE_PORT:-}"
 
 if ! have_cmd nmcli || ! have_cmd resolvectl; then
   err "nmcli/resolvectl not found — cannot install Pi-hole DNS client"
@@ -72,6 +72,21 @@ ok "installed pihole-on / pihole-off / pihole-status / pihole-dns-guard / pihole
 ok "installed root wrappers pihole-dns-apply / pihole-dns-restore → $SBIN"
 
 # Root-owned client config. Values are quoted: this file is sourced by shells.
+# Effective tunnel settings are resolved ONCE (explicit env override wins,
+# otherwise the existing config's values, otherwise the defaults) so the
+# config file and the tunnel unit can never disagree.
+conf_value() { # $1=key
+  sed -n "s/^$1=\"\([^\"]*\)\"/\1/p" "$CONF_PATH" 2>/dev/null | tail -1
+}
+if [ -f "$CONF_PATH" ]; then
+  [ -n "$PIHOLE_SSH_HOST" ] || PIHOLE_SSH_HOST="$(conf_value SSH_HOST)"
+  [ -n "$PIHOLE_UI_PORT" ] || PIHOLE_UI_PORT="$(conf_value PIHOLE_UI_PORT)"
+  [ -n "$PIHOLE_REMOTE_PORT" ] || PIHOLE_REMOTE_PORT="$(conf_value PIHOLE_REMOTE_PORT)"
+fi
+PIHOLE_SSH_HOST="${PIHOLE_SSH_HOST:-jp@192.168.1.37}"
+PIHOLE_UI_PORT="${PIHOLE_UI_PORT:-18080}"
+PIHOLE_REMOTE_PORT="${PIHOLE_REMOTE_PORT:-8443}"
+
 if [ ! -f "$CONF_PATH" ]; then
   sudo tee "$CONF_PATH" >/dev/null <<EOF
 # Pi-hole DNS client configuration (installed by dotfiles install/pihole.sh)
@@ -82,27 +97,27 @@ WIRED_IFACE="$PIHOLE_WIRED_IFACE"
 VPN_LINK="$PIHOLE_VPN_LINK"
 # Local side of the dashboard tunnel. The Pi keeps its own 127.0.0.1:8080.
 # 18080 (not 8080): local 8080 is used by another service on this machine.
-PIHOLE_UI_PORT="18080"
+PIHOLE_UI_PORT="$PIHOLE_UI_PORT"
 # Remote side of the dashboard tunnel (Pi-hole HTTPS on the Pi's loopback).
-PIHOLE_REMOTE_PORT="8443"
+PIHOLE_REMOTE_PORT="$PIHOLE_REMOTE_PORT"
 EOF
   sudo chmod 644 "$CONF_PATH"
   ok "wrote $CONF_PATH"
 else
   ok "$CONF_PATH already exists (left untouched)"
   if ! grep -q '^PIHOLE_UI_PORT=' "$CONF_PATH"; then
-    sudo tee -a "$CONF_PATH" >/dev/null <<'EOF'
+    sudo tee -a "$CONF_PATH" >/dev/null <<EOF
 # Local side of the dashboard tunnel (the Pi keeps its own 127.0.0.1:8080).
-PIHOLE_UI_PORT="18080"
+PIHOLE_UI_PORT="$PIHOLE_UI_PORT"
 EOF
-    ok "appended PIHOLE_UI_PORT=18080 to $CONF_PATH"
+    ok "appended PIHOLE_UI_PORT=$PIHOLE_UI_PORT to $CONF_PATH"
   fi
   if ! grep -q '^PIHOLE_REMOTE_PORT=' "$CONF_PATH"; then
-    sudo tee -a "$CONF_PATH" >/dev/null <<'EOF'
+    sudo tee -a "$CONF_PATH" >/dev/null <<EOF
 # Remote side of the dashboard tunnel (Pi-hole HTTPS on the Pi's loopback).
-PIHOLE_REMOTE_PORT="8443"
+PIHOLE_REMOTE_PORT="$PIHOLE_REMOTE_PORT"
 EOF
-    ok "appended PIHOLE_REMOTE_PORT=8443 to $CONF_PATH"
+    ok "appended PIHOLE_REMOTE_PORT=$PIHOLE_REMOTE_PORT to $CONF_PATH"
   fi
 fi
 
@@ -118,13 +133,29 @@ systemctl --user enable --now pihole-dns-guard.timer >/dev/null
 ok "enabled pihole-dns-guard.timer (user unit, every 5 min + 2 min after boot)"
 
 # Dashboard tunnel (user unit, loopback-only, supervised): reconnects by
-# itself after Pi/workstation reboots and network interruptions.
+# itself after Pi/workstation reboots and network interruptions. Re-rendered
+# only when settings changed; an active tunnel is restarted only then.
+TUNNEL_UNIT="$UDIR/pihole-ui-tunnel.service"
+TUNNEL_NEW="$UDIR/.pihole-ui-tunnel.service.new"
 sed -e "s|@LOCAL_PORT@|$PIHOLE_UI_PORT|" \
     -e "s|@REMOTE_PORT@|$PIHOLE_REMOTE_PORT|" \
-    "$SRC/systemd/pihole-ui-tunnel.service" > "$UDIR/pihole-ui-tunnel.service"
-systemctl --user daemon-reload
-systemctl --user enable --now pihole-ui-tunnel.service >/dev/null
-ok "enabled pihole-ui-tunnel.service (user unit, supervised SSH tunnel, loopback only)"
+    -e "s|@SSH_HOST@|$PIHOLE_SSH_HOST|" \
+    "$SRC/systemd/pihole-ui-tunnel.service" > "$TUNNEL_NEW"
+if [ -f "$TUNNEL_UNIT" ] && cmp -s "$TUNNEL_UNIT" "$TUNNEL_NEW"; then
+  rm -f "$TUNNEL_NEW" # unchanged — idempotent re-run leaves the tunnel alone
+  ok "pihole-ui-tunnel.service already current"
+else
+  mv "$TUNNEL_NEW" "$TUNNEL_UNIT"
+  WAS_ACTIVE=0
+  systemctl --user is-active --quiet pihole-ui-tunnel.service >/dev/null 2>&1 && WAS_ACTIVE=1
+  systemctl --user daemon-reload
+  systemctl --user enable --now pihole-ui-tunnel.service >/dev/null
+  if [ "$WAS_ACTIVE" = 1 ]; then
+    # A healthy old tunnel must not keep running with stale ports/options.
+    systemctl --user restart pihole-ui-tunnel.service >/dev/null 2>&1 || true
+  fi
+  ok "installed pihole-ui-tunnel.service (user unit, supervised SSH tunnel, loopback only)"
+fi
 
 # Clean artifacts of an accidental root run (exact-content match only — never
 # touch files that differ). Best-effort; runs only when sudo is available.

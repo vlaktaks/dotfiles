@@ -161,11 +161,17 @@ if [ -f "$STATE" ]; then
     exit 0
   fi
   guard_state_set rolled_back_at "$(date +%s)"
-  lock_release
+  # The restore runs inside this critical section (pihole-off skips its own
+  # lock when flagged), so a manual pihole-on cannot be undone by it.
   if PIHOLE_GUARD_ROLLBACK=1 pihole-off >/dev/null 2>&1; then
-    notify rollback "Pi-hole DNS disabled: Pi-hole unreachable — original DNS + VPN configuration restored"
+    ROLLBACK_OK=1
   else
+    ROLLBACK_OK=0
     log "pihole-off restore FAILED — manual intervention needed"
+  fi
+  lock_release
+  if [ "$ROLLBACK_OK" = 1 ]; then
+    notify rollback "Pi-hole DNS disabled: Pi-hole unreachable — original DNS + VPN configuration restored"
   fi
   exit 1
 fi
@@ -197,16 +203,27 @@ if ! echo "$out" | grep -q 'container: running (health healthy)'; then
 fi
 
 log "Pi healthy again — re-enabling"
-if timeout "$ENABLE_TIMEOUT" pihole-on >/dev/null 2>&1; then
-  guard_state_del rolled_back_at # belt-and-braces; pihole-on clears it too
-  [ -f "$STATE" ] && notify reenabled "Pi-hole DNS re-enabled automatically"
-else
-  log "automatic re-enable FAILED — restoring and retrying after the cooldown"
-  # pihole-on rolls itself back on failure, but a killed/timeout run may have
-  # left the DNS mid-transition — restore defensively (idempotent).
-  PIHOLE_GUARD_ROLLBACK=1 pihole-off >/dev/null 2>&1 || true
-  lock_acquire
-  [ -n "$(guard_state_get rolled_back_at)" ] && guard_state_set rolled_back_at "$now"
+lock_acquire
+# Re-validate under the lock: a manual pihole-off (or pihole-on) that
+# happened while the probe was in flight must win over the automatic action.
+if [ -f "$STATE" ] || [ -z "$(guard_state_get rolled_back_at)" ]; then
   lock_release
+  exit 0
+fi
+if timeout "$ENABLE_TIMEOUT" env PIHOLE_GUARD_REENABLE=1 pihole-on >/dev/null 2>&1; then
+  guard_state_del rolled_back_at # belt-and-braces; pihole-on clears it too
+  ENABLED=1
+else
+  log "automatic re-enable FAILED — retrying after the cooldown"
+  # pihole-on rolls itself back on failure, but a killed/timeout run may have
+  # left the DNS mid-transition — restore defensively (idempotent, inside
+  # this critical section).
+  PIHOLE_GUARD_ROLLBACK=1 pihole-off >/dev/null 2>&1 || true
+  guard_state_set rolled_back_at "$now"
+  ENABLED=0
+fi
+lock_release
+if [ "$ENABLED" = 1 ] && [ -f "$STATE" ]; then
+  notify reenabled "Pi-hole DNS re-enabled automatically"
 fi
 exit 0

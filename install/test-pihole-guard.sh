@@ -90,6 +90,11 @@ EOF
 cat > "$SHIM/ssh" <<'EOF'
 #!/usr/bin/env bash
 echo "ssh $*" >> "$LOGF"
+if [ "${FAKE_SSH_MARKER_DEL:-0}" = 1 ]; then
+  # simulate a manual pihole-off that lands while the probe is in flight
+  g="$HOME/.config/pihole-dns/guard"
+  [ -f "$g" ] && sed -i '/^rolled_back_at=/d' "$g"
+fi
 if [ "${FAKE_SSH_EXIT:-0}" = 0 ]; then
   echo 'container: running (health healthy), image pihole/pihole@sha256:test'
 fi
@@ -98,10 +103,11 @@ EOF
 # Fake pihole-on / pihole-off (the guard resolves them via PATH). They mimic
 # the marker contract of the real scripts: a successful pihole-on clears the
 # pending rolled_back_at marker; pihole-off clears it too, EXCEPT when the
-# guard performs its own rollback (PIHOLE_GUARD_ROLLBACK=1).
+# guard performs its own rollback (PIHOLE_GUARD_ROLLBACK=1). Both log the
+# guard flags they were invoked with, so tests can assert the lock contract.
 cat > "$TMP/bin/pihole-off" <<'EOF'
 #!/usr/bin/env bash
-echo "pihole-off-called" >> "$LOGF"
+echo "pihole-off-called flag=${PIHOLE_GUARD_ROLLBACK:-none}" >> "$LOGF"
 rm -f "$HOME/.config/pihole-dns/state"
 if [ "${PIHOLE_GUARD_ROLLBACK:-}" != 1 ]; then
   g="$HOME/.config/pihole-dns/guard"
@@ -114,7 +120,7 @@ exit 0
 EOF
 cat > "$TMP/bin/pihole-on" <<'EOF'
 #!/usr/bin/env bash
-echo "pihole-on-called" >> "$LOGF"
+echo "pihole-on-called flag=${PIHOLE_GUARD_REENABLE:-none}" >> "$LOGF"
 mkdir -p "$HOME/.config/pihole-dns"
 printf 'enabled_at=test\n' > "$HOME/.config/pihole-dns/state"
 g="$HOME/.config/pihole-dns/guard"
@@ -331,6 +337,29 @@ rc=$(run_guard)
 [ "$rc" = 0 ] && ! logged ssh && ! logged pihole-on-called \
   && ok "…and the guard never re-enables a manual off" \
   || bad "manual off after manual on (rc=$rc)"
+
+# --- 16. manual pihole-off lands during the SSH probe → no re-enable --------------
+newhome
+guard_file "rolled_back_at=$(( $(date +%s) - 100 ))"
+export FAKE_SSH_MARKER_DEL=1
+rc=$(run_guard)
+unset FAKE_SSH_MARKER_DEL
+[ "$rc" = 0 ] && ! logged "pihole-on-called" \
+  && ok "manual off during probe: marker re-checked under the lock, re-enable skipped" \
+  || bad "manual off during probe (rc=$rc)"
+
+# --- 17. guard/script lock contract: flags hand the critical section over ----------
+newhome; enable_state # nothing resolvable → rollback path
+rc=$(run_guard)
+[ "$rc" = 1 ] && logged "pihole-off-called flag=1" \
+  && ok "rollback runs pihole-off with PIHOLE_GUARD_ROLLBACK=1 (inside the lock)" \
+  || bad "rollback flag (rc=$rc)"
+newhome
+guard_file "rolled_back_at=$(( $(date +%s) - 100 ))"
+rc=$(run_guard)
+[ "$rc" = 0 ] && logged "pihole-on-called flag=1" \
+  && ok "re-enable runs pihole-on with PIHOLE_GUARD_REENABLE=1 (inside the lock)" \
+  || bad "re-enable flag (rc=$rc)"
 
 echo
 echo "passed=$PASS failed=$FAIL"

@@ -13,7 +13,12 @@
 #              pihole-dns-restore) and the previous Mullvad DNS setting,
 #              then clear the state. Idempotent. A manual pihole-off cancels a
 #              pending guard auto-re-enable (not when the guard performs its
-#              own rollback — it sets PIHOLE_GUARD_ROLLBACK=1).
+#              own rollback — it holds the shared lock and sets
+#              PIHOLE_GUARD_ROLLBACK=1).
+#
+# State transitions are serialized with the guard timer via flock on
+# $STATE_DIR/lock; PIHOLE_GUARD_ROLLBACK=1 / PIHOLE_GUARD_REENABLE=1 make the
+# script skip acquiring the lock because the guard already holds it.
 #
 # Runs as the normal user; the only privileged bits are the two root-owned
 # wrappers in /usr/local/sbin (granted passwordless via 90-pihole-client).
@@ -120,10 +125,15 @@ case "${0##*/}" in
 pihole-off)
   # Serialize with the guard timer and a concurrent pihole-on: the state
   # transitions below must not interleave (the guard re-checks $STATE under
-  # the same lock before creating a rollback marker).
+  # the same lock before creating a rollback marker). When the guard itself
+  # performs its rollback it holds the lock and passes
+  # PIHOLE_GUARD_ROLLBACK=1 — the restore then runs inside the guard's
+  # critical section instead of acquiring the lock again.
   mkdir -p "$STATE_DIR"
-  exec 9>"$LOCK"
-  flock 9
+  if [ "${PIHOLE_GUARD_ROLLBACK:-}" != 1 ]; then
+    exec 9>"$LOCK"
+    flock 9
+  fi
   RESTORE_OK=1
   sudo -n /usr/local/sbin/pihole-dns-restore >/dev/null 2>&1 || RESTORE_OK=0
   rm -f "$STATE"
@@ -148,8 +158,10 @@ if [ -f "$STATE" ]; then
 fi
 
 mkdir -p "$STATE_DIR"
-exec 9>"$LOCK"
-flock 9
+if [ "${PIHOLE_GUARD_REENABLE:-}" != 1 ]; then
+  exec 9>"$LOCK"
+  flock 9
+fi
 mullvad_prev_save
 mullvad_point_at_pihole
 

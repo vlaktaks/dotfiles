@@ -27,6 +27,7 @@ LOCAL_PORT="${PIHOLE_UI_PORT:-18080}"
 URL="https://127.0.0.1:$LOCAL_PORT/admin/"
 LOCAL_CA="$HOME/.local/share/pihole/ca.crt"
 SVC="pihole-ui-tunnel.service"
+PIHOLE_UI_WAIT_SECONDS="${PIHOLE_UI_WAIT_SECONDS:-30}"
 
 https_ok() {
   if curl -fsS --max-time 5 "$1" -o /dev/null 2>/dev/null; then
@@ -37,7 +38,10 @@ https_ok() {
 
 case "${1:-}" in
 --status)
+  # is-active exits 3 for the normal "inactive" state, so only EMPTY output
+  # means systemctl itself failed (missing user manager etc.).
   state="$(systemctl --user is-active "$SVC" 2>/dev/null || true)"
+  [ -n "$state" ] || state="unknown (systemctl failed — user manager running?)"
   echo "tunnel service: $state"
   if https_ok "$URL"; then
     echo "dashboard: reachable at $URL (TLS validated)"
@@ -47,20 +51,28 @@ case "${1:-}" in
   exit 0
   ;;
 --close)
-  systemctl --user stop "$SVC" >/dev/null 2>&1 || true
-  echo "tunnel stopped"
-  exit 0
+  if systemctl --user stop "$SVC" >/dev/null 2>&1; then
+    echo "tunnel stopped"
+    exit 0
+  fi
+  echo "error: could not stop $SVC" >&2
+  exit 1
   ;;
 esac
 
-systemctl --user enable --now "$SVC" >/dev/null 2>&1 || true
+if ! systemctl --user enable --now "$SVC" >/dev/null 2>&1; then
+  echo "error: could not enable/start $SVC (user manager running?)" >&2
+  exit 1
+fi
 
 # Wait for HTTPS to answer before opening the browser; the service keeps
-# retrying on its own (Pi booting, network hiccup). Bounded: report instead
-# of hanging.
+# retrying on its own (Pi booting, network hiccup). One wall-clock deadline
+# bounds the whole wait; the first attempt always runs.
 ok=0
-for _ in $(seq 1 20); do
+deadline=$((SECONDS + PIHOLE_UI_WAIT_SECONDS))
+while true; do
   if https_ok "$URL"; then ok=1; break; fi
+  [ "$SECONDS" -ge "$deadline" ] && break
   sleep 1
 done
 if [ "$ok" != 1 ]; then

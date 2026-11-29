@@ -23,7 +23,7 @@ LOGF="$TMP/log"
 : > "$LOGF"
 printf '#!/usr/bin/env bash\necho "id $*" >> %s\nprintf "%%s\\n" "${FAKE_ID:-$(/usr/bin/id -u)}"\n' "$LOGF" > "$SHIM/id"
 printf '#!/usr/bin/env bash\necho "sudo $*" >> %s\n"$@"\n' "$LOGF" > "$SHIM/sudo"
-printf '#!/usr/bin/env bash\necho "systemctl $*" >> %s\nexit 0\n' "$LOGF" > "$SHIM/systemctl"
+printf '#!/usr/bin/env bash\necho "systemctl $*" >> %s\ncase " $* " in\n  *" is-active "*) [ -f "${FAKE_ACTIVE_FILE:-}" ] && exit 0; exit 1 ;;\nesac\nexit 0\n' "$LOGF" > "$SHIM/systemctl"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$SHIM/nmcli"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$SHIM/resolvectl"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$SHIM/cmp"          # no root artifacts in tests
@@ -64,7 +64,7 @@ fi
 if [ -f "$H/.config/systemd/user/pihole-ui-tunnel.service" ] \
    && grep -q 'WantedBy=default.target' "$H/.config/systemd/user/pihole-ui-tunnel.service" \
    && grep -q -- '-L 127.0.0.1:18080:127.0.0.1:8443' "$H/.config/systemd/user/pihole-ui-tunnel.service" \
-   && grep -q 'Restart=on-failure' "$H/.config/systemd/user/pihole-ui-tunnel.service" \
+   && grep -q 'Restart=always' "$H/.config/systemd/user/pihole-ui-tunnel.service" \
    && grep -q 'StartLimitIntervalSec=0' "$H/.config/systemd/user/pihole-ui-tunnel.service"; then
   ok "normal user: tunnel unit installed with loopback-only forwarding + auto-restart"
 else
@@ -95,6 +95,61 @@ if [ -d "$H/.config/systemd/user" ] && find "$H" -user root | grep -q . 2>/dev/n
   bad "normal user: root-owned files inside the user home"
 else
   ok "normal user: no root-owned files in the user home"
+fi
+
+# --- Test D: port/SSH overrides reach BOTH the config and the tunnel unit --------
+H2="$TMP/hd"; mkdir -p "$H2" "$TMP/bin2" "$TMP/sbin2"
+OUT="$(FAKE_ID=1000 HOME="$H2" XDG_RUNTIME_DIR= PIHOLE_BIN_DIR="$TMP/bin2" \
+  PIHOLE_SBIN_DIR="$TMP/sbin2" PIHOLE_CONF="$TMP/d.conf" \
+  PIHOLE_UI_PORT=18081 PIHOLE_REMOTE_PORT=8444 PIHOLE_SSH_HOST="jp@10.0.0.9" \
+  bash "$INST" "$REPO_ROOT" 2>&1 || true)"
+if grep -q 'PIHOLE_UI_PORT="18081"' "$TMP/d.conf" \
+   && grep -q 'PIHOLE_REMOTE_PORT="8444"' "$TMP/d.conf" \
+   && grep -q -- '-L 127.0.0.1:18081:127.0.0.1:8444' "$H2/.config/systemd/user/pihole-ui-tunnel.service" \
+   && grep -q -- 'jp@10.0.0.9' "$H2/.config/systemd/user/pihole-ui-tunnel.service"; then
+  ok "overrides: config file and tunnel unit get the same ports + SSH target"
+else
+  bad "overrides: split configuration (conf=$(cat "$TMP/d.conf" 2>/dev/null), unit=$(cat "$H2/.config/systemd/user/pihole-ui-tunnel.service" 2>/dev/null))"
+fi
+
+# --- Test E: existing config values are reused; unchanged units are not restarted --
+H3="$TMP/he"; mkdir -p "$H3" "$TMP/bin3" "$TMP/sbin3"
+cat > "$TMP/e.conf" <<'EOF'
+PIHOLE_IP="192.168.1.37"
+SSH_HOST="jp@192.168.1.37"
+PIHOLE_UI_PORT="18083"
+PIHOLE_REMOTE_PORT="8443"
+EOF
+OUT="$(FAKE_ID=1000 HOME="$H3" XDG_RUNTIME_DIR= PIHOLE_BIN_DIR="$TMP/bin3" \
+  PIHOLE_SBIN_DIR="$TMP/sbin3" PIHOLE_CONF="$TMP/e.conf" \
+  bash "$INST" "$REPO_ROOT" 2>&1 || true)"
+if grep -q -- '-L 127.0.0.1:18083:127.0.0.1:8443' "$H3/.config/systemd/user/pihole-ui-tunnel.service"; then
+  ok "existing conf: unit reuses the configured ports (no split)"
+else
+  bad "existing conf: unit ignored the configured ports"
+fi
+# Idempotent re-run: identical rendered unit → no restart of the tunnel.
+rm -f "$LOGF"
+OUT="$(FAKE_ID=1000 HOME="$H3" XDG_RUNTIME_DIR= PIHOLE_BIN_DIR="$TMP/bin3" \
+  PIHOLE_SBIN_DIR="$TMP/sbin3" PIHOLE_CONF="$TMP/e.conf" \
+  bash "$INST" "$REPO_ROOT" 2>&1 || true)"
+if ! grep -q "restart pihole-ui-tunnel" "$LOGF"; then
+  ok "idempotent re-run: unchanged unit is not restarted"
+else
+  bad "idempotent re-run: tunnel restarted despite unchanged unit"
+fi
+# Changed rendering → the active tunnel is restarted (stale ports never linger).
+rm -f "$LOGF"
+echo "# stale unit from an older install" > "$H3/.config/systemd/user/pihole-ui-tunnel.service"
+touch "$TMP/tunnel-active" # the tunnel service is running with the stale unit
+OUT="$(FAKE_ID=1000 HOME="$H3" XDG_RUNTIME_DIR= PIHOLE_BIN_DIR="$TMP/bin3" \
+  PIHOLE_SBIN_DIR="$TMP/sbin3" PIHOLE_CONF="$TMP/e.conf" \
+  FAKE_ACTIVE_FILE="$TMP/tunnel-active" \
+  bash "$INST" "$REPO_ROOT" 2>&1 || true)"
+if grep -q "restart pihole-ui-tunnel" "$LOGF"; then
+  ok "changed unit: the active tunnel is restarted with the new settings"
+else
+  bad "changed unit: tunnel not restarted"
 fi
 
 echo

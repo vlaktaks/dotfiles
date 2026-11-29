@@ -1,5 +1,8 @@
 [Unit]
 Description=Pi-hole dashboard SSH tunnel (loopback only)
+# No start-rate limit: the Pi may stay down for a long time and the tunnel
+# must keep retrying until it returns (start-rate directives live in [Unit]).
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -15,17 +18,18 @@ ExecStart=/usr/bin/ssh -N -T \
   -o ServerAliveCountMax=3 \
   -o ConnectTimeout=10 \
   -L 127.0.0.1:@LOCAL_PORT@:127.0.0.1:@REMOTE_PORT@ \
-  raspi
+  @SSH_HOST@
 # Auto-recovery: restart whenever the connection drops (Pi reboot, network
-# interruption). First retry after 8 s; the delay backs off to 60 s across
-# repeated failures (e.g. a changed Pi host key would otherwise spam sshd's
-# journal every 8 s forever), and resets after a successful connection.
-# No rate limit on top: the Pi may stay down for a long time.
-Restart=on-failure
+# interruption, even a clean remote close — systemctl stop is unaffected).
+# First retry after 8 s; the delay backs off to 60 s across repeated failures
+# (e.g. a changed Pi host key would otherwise spam sshd's journal every 8 s
+# forever), and resets after a successful connection. No rate limit on top:
+# the Pi may stay down for a long time.
+# No rate limit on top of the backoff (see [Unit]).
+Restart=always
 RestartSec=8
 RestartMaxDelaySec=60
 RestartSteps=2
-StartLimitIntervalSec=0
 
 [Install]
 WantedBy=default.target

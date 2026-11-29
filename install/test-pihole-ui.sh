@@ -25,11 +25,13 @@ SHIM="$TMP/shim"; LOGF="$TMP/log"; mkdir -p "$SHIM"
 export LOGF
 
 # systemctl shim: records calls; the verb follows "--user", so match it
-# anywhere in the arguments. is-active mirrors systemd's "inactive" + exit 3;
-# start/stop flip FAKE_SVC_ACTIVE.
+# anywhere in the arguments. is-active mirrors systemd's "inactive" + exit 3
+# (or FAKE_SYSTEMCTL_FAIL=1 → no output + exit 1, like a broken user manager);
+# start/stop flip FAKE_SVC_ACTIVE (stop fails when FAKE_SYSTEMCTL_FAIL=1).
 cat > "$SHIM/systemctl" <<'EOF'
 #!/usr/bin/env bash
 echo "systemctl $*" >> "$LOGF"
+if [ "${FAKE_SYSTEMCTL_FAIL:-0}" = 1 ]; then exit 1; fi
 case " $* " in
   *" is-active "*)
     if [ "${FAKE_SVC_ACTIVE:-0}" = 1 ]; then echo active; exit 0; fi
@@ -62,6 +64,7 @@ chmod 755 "$SHIM"/*
 export PATH="$SHIM:$PATH"
 H="$TMP/home"; mkdir -p "$H/.local/share/pihole"
 touch "$H/.local/share/pihole/ca.crt" # fetched-CA fixture for the TLS fallback
+export PIHOLE_UI_WAIT_SECONDS=2       # bounded wait; sleep is shimmed
 export FAKE_HTTPS_OK=0
 run() { HOME="$H" bash "$UI" "$@" >"$TMP/out" 2>&1; echo $?; }
 logged() { grep -q "$1" "$LOGF"; }
@@ -114,17 +117,45 @@ unset FAKE_HTTPS_OK FAKE_CACERT_OK
 # --- 6. tunnel unit template contract ----------------------------------------------
 grep -q -- '-L 127.0.0.1:@LOCAL_PORT@:127.0.0.1:@REMOTE_PORT@' "$UNIT_TMPL" \
   && ok "unit: both ends of the forward bind loopback only" || bad "unit: loopback forward"
-grep -q 'Restart=on-failure' "$UNIT_TMPL" && grep -q 'RestartSec=8' "$UNIT_TMPL" \
+grep -q -- '@SSH_HOST@' "$UNIT_TMPL" \
+  && ok "unit: SSH target substituted by the installer (single source of truth)" \
+  || bad "unit: ssh target"
+grep -q 'Restart=always' "$UNIT_TMPL" && grep -q 'RestartSec=8' "$UNIT_TMPL" \
   && grep -q 'RestartMaxDelaySec=60' "$UNIT_TMPL" && grep -q 'RestartSteps=2' "$UNIT_TMPL" \
   && ok "unit: supervised restart with bounded backoff" || bad "unit: restart policy"
-grep -q 'StartLimitIntervalSec=0' "$UNIT_TMPL" \
-  && ok "unit: no restart rate limit (long Pi outages tolerated)" || bad "unit: rate limit"
+sed -n '/^\[Unit\]/,/^\[Service\]/p' "$UNIT_TMPL" | grep -q 'StartLimitIntervalSec=0' \
+  && ! sed -n '/^\[Service\]/,/^\[Install\]/p' "$UNIT_TMPL" | grep -q 'StartLimitIntervalSec' \
+  && ok "unit: start-rate limit disabled in [Unit] (where systemd honors it)" \
+  || bad "unit: StartLimitIntervalSec section"
 grep -q 'WantedBy=default.target' "$UNIT_TMPL" \
   && ok "unit: starts at login" || bad "unit: enable target"
 grep -q 'ServerAliveInterval=15' "$UNIT_TMPL" && grep -q 'ServerAliveCountMax=3' "$UNIT_TMPL" \
   && ok "unit: dead-peer detection (Pi reboot noticed in ~45 s)" || bad "unit: keepalive"
 grep -q 'ExitOnForwardFailure=yes' "$UNIT_TMPL" && grep -q 'BatchMode=yes' "$UNIT_TMPL" \
   && ok "unit: no silent half-open tunnel, no interactive prompts" || bad "unit: ssh options"
+
+# --- 7. broken user manager: status, close and open all report the failure --------
+rm -f "$LOGF"; : > "$LOGF"
+export FAKE_SYSTEMCTL_FAIL=1 FAKE_HTTPS_OK=0
+rc=$(run --status)
+unset FAKE_SYSTEMCTL_FAIL FAKE_HTTPS_OK
+grep -q "tunnel service: unknown (systemctl failed" "$TMP/out" \
+  && ok "--status: reports a broken systemctl instead of pretending" \
+  || bad "--status systemctl failure (out=$(cat "$TMP/out"))"
+rm -f "$LOGF"; : > "$LOGF"
+export FAKE_SYSTEMCTL_FAIL=1
+rc=$(run --close)
+unset FAKE_SYSTEMCTL_FAIL
+[ "$rc" = 1 ] && grep -q "could not stop" "$TMP/out" \
+  && ok "--close: non-zero exit + message when stop fails" \
+  || bad "--close systemctl failure (rc=$rc)"
+rm -f "$LOGF"; : > "$LOGF"
+export FAKE_SYSTEMCTL_FAIL=1
+rc=$(run)
+unset FAKE_SYSTEMCTL_FAIL
+[ "$rc" = 1 ] && grep -q "could not enable/start" "$TMP/out" \
+  && ok "open: non-zero exit + message when enable --now fails" \
+  || bad "open systemctl failure (rc=$rc, out=$(cat "$TMP/out"))"
 
 echo
 echo "passed=$PASS failed=$FAIL"
