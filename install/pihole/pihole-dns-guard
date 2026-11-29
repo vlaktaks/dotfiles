@@ -7,21 +7,27 @@
 #     reconnect, which would silently bypass the Pi-hole → re-apply the divert;
 #   - waits for the wired link to actually be up before judging the Pi-hole.
 #     The timer can fire while the network is still starting; judging then is
-#     the 2026-11-29 boot race that rolled back a perfectly healthy setup;
+#     the 2026-11-29 boot race that rolled back a perfectly healthy setup. If
+#     the link never comes up, judgment is DEFERRED (no rollback): no network
+#     is not a Pi-hole failure;
 #   - rolls back only if verification keeps failing after retries (Pi down, IP
 #     changed, VPN interference), restoring the original DNS configuration and
 #     notifying — throttled to one notification per hour per kind.
 # While filtering was rolled back by the guard it:
 #   - re-enables it automatically (via pihole-on, which self-verifies before
-#     committing) once the Pi answers over SSH and a cooldown has passed. The
-#     rollback marker is cleared by the next successful enable, however
-#     caused, so a manual `pihole-off` is never overridden.
+#     committing) once the Pi's container reports healthy over SSH and a
+#     cooldown has passed. A manual `pihole-off` cancels the pending re-enable
+#     (it clears the marker under the same lock the guard uses), and any
+#     successful `pihole-on` ends it.
+# State transitions are serialized with pihole-on/pihole-off via flock on
+# $STATE_DIR/lock; the guard re-checks the state file after acquiring it.
 # Runs as the invoking user, so state lives in $HOME/.config/pihole-dns/.
 set -uo pipefail
 
 STATE_DIR="$HOME/.config/pihole-dns"
 STATE="$STATE_DIR/state"
 GUARD_STATE="$STATE_DIR/guard"
+LOCK="$STATE_DIR/lock"
 
 CONF=/etc/pihole-dns.conf
 # shellcheck disable=SC1090 # root-owned config, sourced like the wrappers do
@@ -32,13 +38,15 @@ VPN_LINK="${VPN_LINK:-wg0-mullvad}"
 
 # Tuning (env-overridable for the regression tests):
 #  - READY_TIMEOUT / READY_POLL: how long to wait for the wired link before
-#    judging the Pi-hole (the boot-race fix; the timer fires 2 min after the
+#    deferring judgment (the boot-race fix; the timer fires 2 min after the
 #    machine boots, which can be before the link is up).
 #  - MAX_RETRIES × RETRY_INTERVAL: transient-outage tolerance. A Pi-hole
 #    reboot takes ~1-2 min; 8×15 s absorbs it without a rollback.
 #  - REENABLE_COOLDOWN: minimum quiet time between automatic re-enable
 #    attempts (bounds flapping; no infinite loops).
 #  - NOTIFY_THROTTLE: at most one notification of each kind per interval.
+#  - PROBE_TIMEOUT / ENABLE_TIMEOUT: hard execution bounds for the SSH probe
+#    and the automatic pihole-on.
 READY_TIMEOUT="${PIHOLE_GUARD_READY_TIMEOUT:-120}"
 READY_POLL="${PIHOLE_GUARD_READY_POLL:-5}"
 [ "$READY_POLL" -ge 1 ] 2>/dev/null || READY_POLL=1 # never busy-spin
@@ -46,11 +54,13 @@ RETRY_INTERVAL="${PIHOLE_GUARD_RETRY_INTERVAL:-15}"
 MAX_RETRIES="${PIHOLE_GUARD_MAX_RETRIES:-8}"
 REENABLE_COOLDOWN="${PIHOLE_GUARD_REENABLE_COOLDOWN:-900}"
 NOTIFY_THROTTLE="${PIHOLE_GUARD_NOTIFY_THROTTLE:-3600}"
+PROBE_TIMEOUT="${PIHOLE_GUARD_PROBE_TIMEOUT:-20}"
+ENABLE_TIMEOUT="${PIHOLE_GUARD_ENABLE_TIMEOUT:-90}"
 
 log() { logger -t pihole-dns "guard: $*"; }
 
 # guard_state_{set,get,del} — the guard's own shell-var state file.
-# (pihole-on/off own $STATE and never touch this file.)
+# (pihole-on/off own $STATE and only clear rolled_back_at in this file.)
 guard_state_set() {
   local tmp
   tmp="$(mktemp)"
@@ -69,6 +79,14 @@ guard_state_del() {
   grep -v "^$1=" "$GUARD_STATE" > "$tmp" || true
   mv "$tmp" "$GUARD_STATE"
 }
+
+# Serialize with pihole-on/pihole-off (same lock file).
+lock_acquire() {
+  mkdir -p "$STATE_DIR"
+  exec 9>"$LOCK"
+  flock 9
+}
+lock_release() { exec 9>&- 2>/dev/null || true; }
 
 # Throttled desktop notification: $1 = kind, $2 = summary.
 notify() {
@@ -93,7 +111,8 @@ heal_drift() {
 }
 
 wired_up() {
-  ip -4 -o addr show dev "$WIRED_IFACE" 2>/dev/null | grep -q 'inet '
+  ip link show dev "$WIRED_IFACE" 2>/dev/null | grep -q "state UP" \
+    && ip -4 -o addr show dev "$WIRED_IFACE" 2>/dev/null | grep -q 'inet '
 }
 
 verify() {
@@ -119,6 +138,10 @@ if [ -f "$STATE" ]; then
     sleep "$READY_POLL"
     waited=$((waited + READY_POLL))
   done
+  if ! wired_up; then
+    log "wired link not up after ${READY_TIMEOUT}s — deferring judgment (no rollback)"
+    exit 0
+  fi
 
   ok=0
   tries=0
@@ -130,9 +153,16 @@ if [ -f "$STATE" ]; then
   done
   [ "$ok" = 1 ] && exit 0
 
-  log "verification failed after retries — restoring original DNS configuration"
-  if pihole-off >/dev/null 2>&1; then
-    guard_state_set rolled_back_at "$(date +%s)"
+  log "verification failed after retries — checking state before rollback"
+  lock_acquire
+  if [ ! -f "$STATE" ]; then
+    lock_release
+    log "state cleared meanwhile (manual pihole-off?) — skipping rollback"
+    exit 0
+  fi
+  guard_state_set rolled_back_at "$(date +%s)"
+  lock_release
+  if PIHOLE_GUARD_ROLLBACK=1 pihole-off >/dev/null 2>&1; then
     notify rollback "Pi-hole DNS disabled: Pi-hole unreachable — original DNS + VPN configuration restored"
   else
     log "pihole-off restore FAILED — manual intervention needed"
@@ -141,7 +171,9 @@ if [ -f "$STATE" ]; then
 fi
 
 # --- filtering off ---------------------------------------------------------------
-# Auto-recovery only after a guard rollback; a manual pihole-off stays off.
+# Auto-recovery only after a guard rollback; a manual pihole-off cancels it
+# (clears the marker under the lock), so a marker that survives to here is
+# still the guard's own.
 [ -f "$GUARD_STATE" ] || exit 0
 rolled="$(guard_state_get rolled_back_at)"
 [ -n "$rolled" ] || exit 0
@@ -152,21 +184,29 @@ if [ "$((now - rolled))" -lt "$REENABLE_COOLDOWN" ]; then
   exit 0 # cooldown: keep quiet and wait
 fi
 
-# Probe the Pi (SSH like pihole-status; container health included). Mullvad's
-# DNS blocker can reject direct DNS probes even when the Pi is fine, so the
-# gate is SSH, not a DNS query.
-if ! ssh -o BatchMode=yes -o ConnectTimeout=5 "$SSH_HOST" \
-    'sudo -n /usr/local/sbin/pihole-stats' >/dev/null 2>&1; then
-  guard_state_set rolled_back_at "$now" # retry after the next cooldown
+# Probe the Pi (SSH like pihole-status). Mullvad's DNS blocker can reject
+# direct DNS probes even when the Pi is fine, so the gate is SSH; the Pi's
+# read-only pihole-stats output must show a healthy container.
+out="$(timeout "$PROBE_TIMEOUT" ssh -o BatchMode=yes -o ConnectTimeout=5 "$SSH_HOST" \
+    'sudo -n /usr/local/sbin/pihole-stats' 2>/dev/null || true)"
+if ! echo "$out" | grep -q 'container: running (health healthy)'; then
+  lock_acquire
+  [ -n "$(guard_state_get rolled_back_at)" ] && guard_state_set rolled_back_at "$now"
+  lock_release # retry after the next cooldown (unless a manual off canceled it)
   exit 0
 fi
 
 log "Pi healthy again — re-enabling"
-if pihole-on >/dev/null 2>&1; then
-  guard_state_del rolled_back_at
-  notify reenabled "Pi-hole DNS re-enabled automatically"
+if timeout "$ENABLE_TIMEOUT" pihole-on >/dev/null 2>&1; then
+  guard_state_del rolled_back_at # belt-and-braces; pihole-on clears it too
+  [ -f "$STATE" ] && notify reenabled "Pi-hole DNS re-enabled automatically"
 else
-  log "automatic re-enable FAILED — retrying after the cooldown"
-  guard_state_set rolled_back_at "$now"
+  log "automatic re-enable FAILED — restoring and retrying after the cooldown"
+  # pihole-on rolls itself back on failure, but a killed/timeout run may have
+  # left the DNS mid-transition — restore defensively (idempotent).
+  PIHOLE_GUARD_ROLLBACK=1 pihole-off >/dev/null 2>&1 || true
+  lock_acquire
+  [ -n "$(guard_state_get rolled_back_at)" ] && guard_state_set rolled_back_at "$now"
+  lock_release
 fi
 exit 0

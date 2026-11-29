@@ -50,14 +50,24 @@ case "${1:-}" in
 esac
 EOF
 
-# ip shim: wired link "up" only after $FAKE_WIRED_UP_AT calls (default: 1).
-# The call counter also lets tests assert how many polls the guard made.
+# ip shim: wired link "up" only after $FAKE_WIRED_UP_AT link-polls (default: 1).
+# - "ip link ..." increments the poll counter; prints state UP when the
+#   counter reached FAKE_WIRED_UP_AT.
+# - "ip -4 -o addr ..." reads the counter; prints an inet line when the
+#   counter reached FAKE_WIRED_UP_AT.
 cat > "$SHIM/ip" <<'EOF'
 #!/usr/bin/env bash
-n="$(cat "$FAKE_WIRED_COUNT" 2>/dev/null || echo 0)"
-n=$((n + 1)); echo "$n" > "$FAKE_WIRED_COUNT"
-if [ "$n" -ge "${FAKE_WIRED_UP_AT:-1}" ]; then
-  echo "2: enp42s0    inet 192.168.1.35/24 scope global dynamic noprefixroute enp42s0"
+if [ "${1:-}" = "link" ]; then
+  n="$(cat "$FAKE_WIRED_COUNT" 2>/dev/null || echo 0)"
+  n=$((n + 1)); echo "$n" > "$FAKE_WIRED_COUNT"
+  if [ "$n" -ge "${FAKE_WIRED_UP_AT:-1}" ]; then
+    echo "2: enp42s0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq state UP"
+  fi
+else
+  n="$(cat "$FAKE_WIRED_COUNT" 2>/dev/null || echo 0)"
+  if [ "$n" -ge "${FAKE_WIRED_UP_AT:-1}" ]; then
+    echo "2: enp42s0    inet 192.168.1.35/24 scope global dynamic noprefixroute enp42s0"
+  fi
 fi
 exit 0
 EOF
@@ -80,20 +90,38 @@ EOF
 cat > "$SHIM/ssh" <<'EOF'
 #!/usr/bin/env bash
 echo "ssh $*" >> "$LOGF"
+if [ "${FAKE_SSH_EXIT:-0}" = 0 ]; then
+  echo 'container: running (health healthy), image pihole/pihole@sha256:test'
+fi
 exit "${FAKE_SSH_EXIT:-0}"
 EOF
-# Fake pihole-on / pihole-off (the guard resolves them via PATH).
+# Fake pihole-on / pihole-off (the guard resolves them via PATH). They mimic
+# the marker contract of the real scripts: a successful pihole-on clears the
+# pending rolled_back_at marker; pihole-off clears it too, EXCEPT when the
+# guard performs its own rollback (PIHOLE_GUARD_ROLLBACK=1).
 cat > "$TMP/bin/pihole-off" <<'EOF'
 #!/usr/bin/env bash
-echo "pihole-off" >> "$LOGF"
+echo "pihole-off-called" >> "$LOGF"
 rm -f "$HOME/.config/pihole-dns/state"
+if [ "${PIHOLE_GUARD_ROLLBACK:-}" != 1 ]; then
+  g="$HOME/.config/pihole-dns/guard"
+  if [ -f "$g" ]; then
+    tmp="$(mktemp)"; grep -v '^rolled_back_at=' "$g" > "$tmp" 2>/dev/null || true
+    mv "$tmp" "$g"
+  fi
+fi
 exit 0
 EOF
 cat > "$TMP/bin/pihole-on" <<'EOF'
 #!/usr/bin/env bash
-echo "pihole-on" >> "$LOGF"
+echo "pihole-on-called" >> "$LOGF"
 mkdir -p "$HOME/.config/pihole-dns"
 printf 'enabled_at=test\n' > "$HOME/.config/pihole-dns/state"
+g="$HOME/.config/pihole-dns/guard"
+if [ -f "$g" ]; then
+  tmp="$(mktemp)"; grep -v '^rolled_back_at=' "$g" > "$tmp" 2>/dev/null || true
+  mv "$tmp" "$g"
+fi
 exit 0
 EOF
 chmod 755 "$SHIM"/* "$TMP/bin"/*
@@ -134,7 +162,7 @@ TESTN=0
 # --- 1. happy path: enabled + everything resolves --------------------------------
 newhome; enable_state; resolvable github.com "1.2.3.4"; resolvable doubleclick.net "0.0.0.0"
 rc=$(run_guard)
-[ "$rc" = 0 ] && [ -f "$H/.config/pihole-dns/state" ] && ! logged pihole-off \
+[ "$rc" = 0 ] && [ -f "$H/.config/pihole-dns/state" ] && ! logged pihole-off-called \
   && ok "enabled + filtering works → exit 0, no rollback" \
   || bad "happy path (rc=$rc, state=$( [ -f "$H/.config/pihole-dns/state" ] && echo yes || echo no))"
 
@@ -144,13 +172,14 @@ FAKE_WIRED_UP_AT=2 PIHOLE_GUARD_READY_POLL=0 PIHOLE_GUARD_READY_TIMEOUT=2 \
   HOME="$H" RESOLVE_DIR="$H/resolve" FAKE_WIRED_COUNT="$H/ipcount" \
   bash "$GUARD" >/dev/null 2>&1; rc=$?
 polls=$(cat "$H/ipcount")
-[ "$rc" = 0 ] && [ "$polls" -ge 2 ] && ! logged pihole-off \
+[ "$rc" = 0 ] && [ "$polls" -ge 2 ] && ! logged pihole-off-called \
   && ok "boot race: waited for the link instead of rolling back ($polls polls)" \
   || bad "boot race (rc=$rc, polls=$polls)"
 
 # --- 3. transient failure absorbed by retries ------------------------------------
 newhome; enable_state; resolvable github.com "1.2.3.4"; resolvable doubleclick.net "0.0.0.0"
-# resolvectl answers only from call 3 on: first two verifies fail, third passes
+# resolvectl answers only from its 3rd call on (a verification = 2 queries):
+# the first verification fails (calls 1-2), the second succeeds (calls 3-4)
 : > "$H/resolve-calls"
 mkdir -p "$SHIM"
 cat > "$SHIM/resolvectl2" <<EOF
@@ -167,14 +196,14 @@ mkdir -p "$TMP/prefix"; ln -sf "$SHIM/resolvectl2" "$TMP/prefix/resolvectl"
 PIHOLE_GUARD_MAX_RETRIES=3 PIHOLE_GUARD_RETRY_INTERVAL=0 PATH="$TMP/prefix:$PATH" \
   HOME="$H" RESOLVE_DIR="$H/resolve" FAKE_WIRED_COUNT="$H/ipcount" \
   bash "$GUARD" >/dev/null 2>&1; rc=$?
-[ "$rc" = 0 ] && [ -f "$H/.config/pihole-dns/state" ] && ! logged pihole-off \
+[ "$rc" = 0 ] && [ -f "$H/.config/pihole-dns/state" ] && ! logged pihole-off-called \
   && ok "transient failure: retries absorb it, no rollback" \
   || bad "transient failure (rc=$rc)"
 
 # --- 4. persistent failure → rollback + marker + notification --------------------
 newhome; enable_state # nothing resolvable: every query fails
 rc=$(run_guard)
-[ "$rc" = 1 ] && ! [ -f "$H/.config/pihole-dns/state" ] && logged pihole-off \
+[ "$rc" = 1 ] && ! [ -f "$H/.config/pihole-dns/state" ] && logged pihole-off-called \
   && [ -n "$(awk -F= '$1=="rolled_back_at"{print $2}' "$H/.config/pihole-dns/guard")" ] \
   && logged "notify-send -a pihole-dns" \
   && ok "persistent failure → rollback, marker, notification, exit 1" \
@@ -183,7 +212,7 @@ rc=$(run_guard)
 # --- 5. manual pihole-off (no state, no marker) → silent no-op -------------------
 newhome
 rc=$(run_guard)
-[ "$rc" = 0 ] && ! logged pihole-on && ! logged ssh \
+[ "$rc" = 0 ] && ! logged pihole-on-called && ! logged ssh \
   && ok "manual off: never auto re-enabled" \
   || bad "manual off (rc=$rc)"
 
@@ -191,7 +220,7 @@ rc=$(run_guard)
 newhome
 guard_file "rolled_back_at=$(date +%s)"
 rc=$(run_guard)
-[ "$rc" = 0 ] && ! logged pihole-on && ! logged ssh \
+[ "$rc" = 0 ] && ! logged pihole-on-called && ! logged ssh \
   && ok "cooldown: no probe, no re-enable yet" \
   || bad "cooldown (rc=$rc)"
 
@@ -199,7 +228,7 @@ rc=$(run_guard)
 newhome
 guard_file "rolled_back_at=$(( $(date +%s) - 100 ))"
 rc=$(run_guard)
-[ "$rc" = 0 ] && logged ssh && logged pihole-on && [ -f "$H/.config/pihole-dns/state" ] \
+[ "$rc" = 0 ] && logged ssh && logged pihole-on-called && [ -f "$H/.config/pihole-dns/state" ] \
   && ! grep -q '^rolled_back_at=' "$H/.config/pihole-dns/guard" \
   && logged "notify-send -a pihole-dns Pi-hole DNS re-enabled automatically" \
   && ok "auto re-enable: SSH probe → pihole-on → marker cleared, notification" \
@@ -208,13 +237,15 @@ rc=$(run_guard)
 # --- 8. guard rollback + Pi still down → no re-enable, cooldown refreshed ---------
 newhome
 guard_file "rolled_back_at=$(( $(date +%s) - 100 ))"
+before=$(awk -F= '$1=="rolled_back_at"{print $2}' "$H/.config/pihole-dns/guard")
 export FAKE_SSH_EXIT=1
 rc=$(run_guard)
 unset FAKE_SSH_EXIT
-[ "$rc" = 0 ] && ! logged pihole-on \
-  && [ "$(awk -F= '$1=="rolled_back_at"{print $2}' "$H/.config/pihole-dns/guard")" -gt 0 ] \
-  && ok "Pi down: re-enable skipped, cooldown refreshed" \
-  || bad "Pi down (rc=$rc)"
+after=$(awk -F= '$1=="rolled_back_at"{print $2}' "$H/.config/pihole-dns/guard")
+[ "$rc" = 0 ] && ! logged pihole-on-called \
+  && [ "${after:-0}" -gt "$before" ] \
+  && ok "Pi down: re-enable skipped, cooldown refreshed ($before → $after)" \
+  || bad "Pi down (rc=$rc, before=$before after=$after)"
 
 # --- 9. notification throttle: one rollback notification per hour ----------------
 newhome; enable_state
@@ -237,7 +268,7 @@ rc=$(run_guard)
 if [ "$rc" = 0 ] && ! grep -q '^rolled_back_at=' "$H/.config/pihole-dns/guard"; then
   rm -f "$H/.config/pihole-dns/state" # the user then runs pihole-off manually
   rc2=$(run_guard)
-  [ "$rc2" = 0 ] && ! logged pihole-on && ! logged ssh \
+  [ "$rc2" = 0 ] && ! logged pihole-on-called && ! logged ssh \
     && ok "manual re-enable clears the marker; later manual pihole-off stays off" \
     || bad "manual off after marker cleanup (rc2=$rc2)"
 else
@@ -248,9 +279,58 @@ fi
 newhome
 guard_file "rolled_back_at=not-a-number"
 rc=$(run_guard)
-[ "$rc" = 0 ] && ! logged pihole-on && ! logged ssh \
+[ "$rc" = 0 ] && ! logged pihole-on-called && ! logged ssh \
   && ok "corrupt marker: ignored, no re-enable attempt" \
   || bad "corrupt marker (rc=$rc)"
+
+# --- 12. wired link never comes up → defer, no rollback ---------------------------
+newhome; enable_state; resolvable github.com "1.2.3.4"; resolvable doubleclick.net "0.0.0.0"
+export FAKE_WIRED_UP_AT=999
+rc=$(run_guard)
+unset FAKE_WIRED_UP_AT
+[ "$rc" = 0 ] && [ -f "$H/.config/pihole-dns/state" ] && ! logged pihole-off-called \
+  && ! grep -q '^rolled_back_at=' "$H/.config/pihole-dns/guard" 2>/dev/null \
+  && ok "link never up: judgment deferred, state + no marker untouched" \
+  || bad "link never up (rc=$rc)"
+
+# --- 13. manual pihole-off during the retry window → no rollback, no marker --------
+newhome; enable_state # nothing resolvable: verification fails
+rm -f "$TMP/prefix/resolvectl" # replace the test-3 symlink, not its target
+cat > "$TMP/prefix/resolvectl" <<EOF
+#!/usr/bin/env bash
+rm -f "$H/.config/pihole-dns/state"   # the user runs pihole-off mid-retries
+exit 1
+EOF
+chmod 755 "$TMP/prefix/resolvectl"
+PATH="$TMP/prefix:$PATH" HOME="$H" RESOLVE_DIR="$H/resolve" FAKE_WIRED_COUNT="$H/ipcount" \
+  bash "$GUARD" >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && ! logged pihole-off-called \
+  && ! grep -q '^rolled_back_at=' "$H/.config/pihole-dns/guard" 2>/dev/null \
+  && ok "manual off during retries: state re-checked, rollback skipped" \
+  || bad "manual off during retries (rc=$rc)"
+
+# --- 14. manual pihole-off cancels a pending auto re-enable ------------------------
+newhome
+guard_file "rolled_back_at=$(( $(date +%s) - 100 ))"
+HOME="$H" pihole-off # the user explicitly disables while the marker is pending
+rc=$(run_guard)
+[ "$rc" = 0 ] && ! logged ssh && ! logged pihole-on-called \
+  && ok "manual off cancels the pending re-enable (guard stays quiet)" \
+  || bad "manual off cancel (rc=$rc)"
+
+# --- 15. manual pihole-on clears the marker; a later manual off stays off ----------
+newhome
+guard_file "rolled_back_at=$(( $(date +%s) - 100 ))"
+HOME="$H" pihole-on # manual enable while the marker lingers
+! grep -q '^rolled_back_at=' "$H/.config/pihole-dns/guard" \
+  && ok "manual pihole-on clears the marker" \
+  || bad "manual pihole-on marker cleanup"
+rm -f "$H/.config/pihole-dns/state" # then the user disables manually…
+rm -f "$LOGF"; : > "$LOGF"          # fresh log: only the guard run counts now
+rc=$(run_guard)
+[ "$rc" = 0 ] && ! logged ssh && ! logged pihole-on-called \
+  && ok "…and the guard never re-enables a manual off" \
+  || bad "manual off after manual on (rc=$rc)"
 
 echo
 echo "passed=$PASS failed=$FAIL"

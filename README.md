@@ -360,14 +360,17 @@ boot) keeps the setup honest: it re-diverts the Mullvad resolver when the VPN
 reclaims the `~.` route domain after a reconnect/reboot; it waits for the
 wired link to come up before judging the Pi-hole (the timer can fire before
 the network is ready — the 2026-11-29 boot race that wrongly rolled back a
-healthy setup); it absorbs transient outages with retries (a Pi-hole reboot
+healthy setup; if the link never comes up it defers judgment instead of
+rolling back); it absorbs transient outages with retries (a Pi-hole reboot
 passes unnoticed); and only then rolls the DNS configuration back with a
 desktop notification (throttled to one per hour). After a guard rollback it
 probes the Pi over SSH every 15 minutes and re-enables filtering
-automatically once Pi-hole is healthy again (`pihole-on` self-verifies before
-committing). A manual `pihole-off` is never overridden. `pihole-off` always
-restores the DHCP/VPN configuration, even when the switch looks off — so
-there is always a working recovery path.
+automatically once Pi-hole's container is healthy again (`pihole-on`
+self-verifies before committing). State transitions are `flock`-serialized
+with `pihole-on`/`pihole-off`: a manual `pihole-off` cancels a pending auto
+re-enable and is never overridden, and any successful `pihole-on` ends a
+pending rollback. `pihole-off` always restores the DHCP/VPN configuration,
+even when the switch looks off — so there is always a working recovery path.
 
 Notes: the guard timer heals VPN reconnects itself — manually re-running
 `pihole-on` is optional (it is idempotent). If `omarchy dns

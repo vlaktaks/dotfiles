@@ -7,10 +7,13 @@
 #              reject LAN DNS), apply the switch (root wrapper
 #              pihole-dns-apply), verify connectivity AND filtering, roll back
 #              on any failure, then record state and make sure the guard timer
-#              is running.
+#              is running. A successful enable also clears a pending guard
+#              auto-re-enable marker.
 # pihole-off : restore the original DNS configuration (root wrapper
 #              pihole-dns-restore) and the previous Mullvad DNS setting,
-#              then clear the state. Idempotent.
+#              then clear the state. Idempotent. A manual pihole-off cancels a
+#              pending guard auto-re-enable (not when the guard performs its
+#              own rollback — it sets PIHOLE_GUARD_ROLLBACK=1).
 #
 # Runs as the normal user; the only privileged bits are the two root-owned
 # wrappers in /usr/local/sbin (granted passwordless via 90-pihole-client).
@@ -22,6 +25,22 @@ set -euo pipefail
 STATE_DIR="$HOME/.config/pihole-dns"
 STATE="$STATE_DIR/state"
 STATE_MULLVAD="$STATE_DIR/mullvad-dns-prev"
+LOCK="$STATE_DIR/lock"
+
+# The guard timer records a pending auto re-enable as rolled_back_at= in its
+# own state file ($STATE_DIR/guard). Any successful enable ends it, and a
+# manual pihole-off cancels it — but the guard's own rollback must keep it
+# (it sets the marker itself and invokes pihole-off with
+# PIHOLE_GUARD_ROLLBACK=1). Only the rolled_back_at key is ever touched here;
+# the file's notification-throttle keys are preserved.
+guard_marker_clear() {
+  local g="$STATE_DIR/guard" tmp
+  [ -f "$g" ] || return 0
+  grep -q '^rolled_back_at=' "$g" || return 0
+  tmp="$(mktemp)"
+  grep -v '^rolled_back_at=' "$g" > "$tmp" || true
+  mv "$tmp" "$g"
+}
 
 # --- Mullvad DNS interplay ------------------------------------------------------
 # Mullvad's DNS blocking (its default "block ads/trackers/malware" mode) makes
@@ -76,8 +95,8 @@ mullvad_restore() {
 # verify() — true when the system resolver both works and is filtered.
 verify() {
   local ok=1 out
-  resolvectl query github.com >/dev/null 2>&1 || ok=0
-  out="$(resolvectl query doubleclick.net 2>&1 || true)"
+  timeout 15 resolvectl query github.com >/dev/null 2>&1 || ok=0
+  out="$(timeout 15 resolvectl query doubleclick.net 2>&1 || true)"
   echo "$out" | grep -qiE "not found|nxdomain|nodata|no data|0\.0\.0\.0|unknown" || ok=0
   [ "$ok" = 1 ]
 }
@@ -99,10 +118,19 @@ rollback() {
 
 case "${0##*/}" in
 pihole-off)
+  # Serialize with the guard timer and a concurrent pihole-on: the state
+  # transitions below must not interleave (the guard re-checks $STATE under
+  # the same lock before creating a rollback marker).
+  mkdir -p "$STATE_DIR"
+  exec 9>"$LOCK"
+  flock 9
   RESTORE_OK=1
   sudo -n /usr/local/sbin/pihole-dns-restore >/dev/null 2>&1 || RESTORE_OK=0
   rm -f "$STATE"
   mullvad_restore
+  # A manual disable cancels a pending auto re-enable; the guard's own
+  # rollback keeps the marker (it sets it itself, under the lock).
+  [ "${PIHOLE_GUARD_ROLLBACK:-}" = 1 ] || guard_marker_clear
   if [ "$RESTORE_OK" = 1 ]; then
     echo "Pi-hole DNS disabled — original DNS + VPN configuration restored."
   else
@@ -120,6 +148,8 @@ if [ -f "$STATE" ]; then
 fi
 
 mkdir -p "$STATE_DIR"
+exec 9>"$LOCK"
+flock 9
 mullvad_prev_save
 mullvad_point_at_pihole
 
@@ -139,6 +169,8 @@ fi
 
 mkdir -p "$STATE_DIR"
 printf 'enabled_at=%s\n' "$(date -Is)" > "$STATE"
+# A successful enable (manual or automatic) ends any pending auto re-enable.
+guard_marker_clear
 # Guard timer: user-level, no sudo. Covers reboots and VPN reconnects; it also
 # performs the automatic rollback if the Pi becomes unreachable.
 systemctl --user enable --now pihole-dns-guard.timer >/dev/null 2>&1 || true
