@@ -152,3 +152,19 @@ case "$PATH" in
   *) export PATH="$HOME/.magnitude/bin:$PATH" ;;
 esac
 # <<< Magnitude CLI PATH <<<
+
+# >>> Pi-hole client PATH >>>
+# ~/.local/bin may hold newer copies of the pihole-* scripts (installed without
+# sudo between installer runs). Make it authoritative for those names by
+# placing it directly ahead of /usr/local/bin — leaving the omarchy/mise
+# segments untouched, and never duplicating an entry that is already ahead.
+case ":$PATH:" in
+  *":$HOME/.local/bin:"*":/usr/local/bin:"*) ;; # already preferred
+  *":/usr/local/bin:"*)
+    __pihole_path="$PATH:"
+    __pihole_path="${__pihole_path/:\\/usr\\/local\\/bin:/:$HOME\\/.local\\/bin:\\/usr\\/local\\/bin:}"
+    export PATH="${__pihole_path%:}"
+    unset __pihole_path ;;
+esac
+# <<< Pi-hole client PATH <<<
+

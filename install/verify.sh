@@ -332,14 +332,28 @@ else
   warnmsg "cannot verify email-mcp opencode.json entry (node or config missing)"
 fi
 
-# Pi-hole DNS client
+# Pi-hole DNS client — user-level scripts live in ~/.local/bin (canonical),
+# the fixed-operation wrappers stay root-owned in /usr/local/sbin.
 PFAIL=0
-for bin in /usr/local/bin/pihole-on /usr/local/bin/pihole-status /usr/local/bin/pihole-dns-guard \
-           /usr/local/bin/pihole-ui /usr/local/bin/pihole-password /usr/local/bin/pihole-trust \
+for bin in "$HOME/.local/bin/pihole-on" "$HOME/.local/bin/pihole-status" "$HOME/.local/bin/pihole-dns-guard" \
+           "$HOME/.local/bin/pihole-ui" "$HOME/.local/bin/pihole-password" "$HOME/.local/bin/pihole-trust" \
            /usr/local/sbin/pihole-dns-apply /usr/local/sbin/pihole-dns-restore; do
   if [[ -x "$bin" ]]; then pass "$bin installed"; else warnmsg "$bin missing"; PFAIL=1; fi
 done
-if [[ -L /usr/local/bin/pihole-off && "$(readlink /usr/local/bin/pihole-off)" == pihole-on ]]; then
+if ls /usr/local/bin/pihole-* >/dev/null 2>&1; then
+  warnmsg "legacy /usr/local/bin/pihole-* copies still present — re-run install/pihole.sh to migrate"
+fi
+# The user unit's ExecStart is authoritative; it may point at a user-local
+# guard copy (~/.local/bin) installed without sudo between installer runs.
+if exec_bin="$(systemctl --user show -p ExecStart --value pihole-dns-guard.service 2>/dev/null \
+     | sed -E 's/^.*path=([^; ]+).*$/\1/')"; then
+  if [[ -x "${exec_bin#\@}" && "$exec_bin" == *"pihole-dns-guard"* ]]; then
+    pass "guard unit ExecStart target executable: $exec_bin"
+  else
+    warnmsg "guard unit ExecStart target missing or unexpected: ${exec_bin:-<none>}"; PFAIL=1
+  fi
+fi
+if [[ -L "$HOME/.local/bin/pihole-off" && "$(readlink "$HOME/.local/bin/pihole-off")" == pihole-on ]]; then
   pass "pihole-off symlinked to pihole-on"
 else
   warnmsg "pihole-off missing (expected symlink to pihole-on)"; PFAIL=1
@@ -370,6 +384,19 @@ if systemctl --user is-enabled pihole-dns-guard.timer >/dev/null 2>&1 \
   pass "pihole-dns-guard.timer enabled and active (user unit)"
 else
   warnmsg "pihole-dns-guard.timer not enabled — install/pihole.sh enables it"
+fi
+if [ -f "$HOME/.config/systemd/user/pihole-ui-tunnel.service" ] \
+   && grep -q -- '-L 127.0.0.1:' "$HOME/.config/systemd/user/pihole-ui-tunnel.service" \
+   && grep -q 'Restart=always' "$HOME/.config/systemd/user/pihole-ui-tunnel.service" \
+   && grep -q 'RestartMaxDelaySec=60' "$HOME/.config/systemd/user/pihole-ui-tunnel.service"; then
+  pass "pihole-ui-tunnel.service installed (loopback-only, supervised restart with backoff)"
+else
+  warnmsg "pihole-ui-tunnel.service missing or malformed — re-run install/pihole.sh"
+fi
+if systemctl --user is-enabled pihole-ui-tunnel.service >/dev/null 2>&1; then
+  pass "pihole-ui-tunnel.service enabled (user unit)"
+else
+  warnmsg "pihole-ui-tunnel.service not enabled — install/pihole.sh enables it"
 fi
 if grep -q "^Host raspi$" "$HOME/.ssh/config" 2>/dev/null; then
   pass "ssh alias 'raspi' present"

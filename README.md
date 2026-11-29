@@ -328,10 +328,15 @@ rejects everyone else, and no router/DHCP settings change.
   container health/gravity stats. Never prints credentials.
 - Dashboard: `pihole-ui` opens `https://127.0.0.1:18080/admin/` through a
   loopback-only SSH tunnel to the Pi's HTTPS port (127.0.0.1:8443, FTL-native
-  TLS with a local CA). Reuses the tunnel on repeat runs (`pihole-ui
-  --status`/`--close`). Run `pihole-trust` once to install the local CA into
-  the system + Brave trust stores (public cert only; TLS validation is never
-  disabled). Locally the tunnel binds 18080 because 8080 on this workstation
+  TLS with a local CA). The tunnel is a supervised user service
+  (`pihole-ui-tunnel.service`, enabled at login): it reconnects by itself
+  after Pi reboots, network interruptions and workstation reboots, and
+  protects against duplicate tunnel processes. `pihole-ui --status`/`--close`
+  inspect and stop it. Run `pihole-trust` once to install the local CA into
+  Brave's trust store (always works) and the system trust store (needs a
+  sudo-capable shell: `pihole-trust` prints the exact `sudo trust anchor …`
+  command when it cannot run it itself; the public cert only is installed,
+  and TLS validation is never disabled). Locally the tunnel binds 18080 because 8080 on this workstation
   belongs to another service; `PIHOLE_UI_PORT`/`PIHOLE_REMOTE_PORT` in
   `/etc/pihole-dns.conf` override the ports.
 - Password: `pihole-password` opens Pi-hole's native interactive `pihole
@@ -345,10 +350,15 @@ rejects everyone else, and no router/DHCP settings change.
   Recovery: `pihole-password` again (no old password needed).
 
 Installed by `install/pihole.sh` (part of `install/install.sh`; needs your sudo
-password once, at install time). Privileged work is confined to two root-owned
-wrappers, `/usr/local/sbin/pihole-dns-apply` and `pihole-dns-restore` (fixed
-operations, values from the root-owned `/etc/pihole-dns.conf`); a passwordless
-sudoers drop-in grants only those two paths:
+password once, at install time). The user-level scripts (`pihole-on/off`,
+`pihole-status`, `pihole-dns-guard`, `pihole-ui`, `pihole-password`,
+`pihole-trust`) live in `~/.local/bin` (canonical, no sudo for updates; the
+installer migrates any older `/usr/local/bin` copies into
+`~/backups/pihole-legacy-*/` and removes them). Privileged work is confined
+to two root-owned wrappers, `/usr/local/sbin/pihole-dns-apply` and
+`pihole-dns-restore` (fixed operations, values from the root-owned
+`/etc/pihole-dns.conf`); a passwordless sudoers drop-in grants only those
+two paths:
 
 ```bash
 sudo visudo -f /etc/sudoers.d/90-pihole-client
@@ -360,14 +370,23 @@ boot) keeps the setup honest: it re-diverts the Mullvad resolver when the VPN
 reclaims the `~.` route domain after a reconnect/reboot; it waits for the
 wired link to come up before judging the Pi-hole (the timer can fire before
 the network is ready — the 2026-11-29 boot race that wrongly rolled back a
-healthy setup); it absorbs transient outages with retries (a Pi-hole reboot
-passes unnoticed); and only then rolls the DNS configuration back with a
-desktop notification (throttled to one per hour). After a guard rollback it
-probes the Pi over SSH every 15 minutes and re-enables filtering
-automatically once Pi-hole is healthy again (`pihole-on` self-verifies before
-committing). A manual `pihole-off` is never overridden. `pihole-off` always
-restores the DHCP/VPN configuration, even when the switch looks off — so
-there is always a working recovery path.
+healthy setup; if the link never comes up it defers judgment instead of
+rolling back); it absorbs transient outages with retries (a Pi-hole reboot
+passes unnoticed; a hard Pi failure rolls back only after the retry budget,
+~6 min worst case, which is what keeps reboots from triggering false
+rollbacks); and only then rolls the DNS configuration back with a desktop
+notification (throttled to one per hour; a failed rollback gets its own
+explicit notification). After a guard rollback it re-checks the Pi every
+5-minute tick and re-enables filtering automatically after a 15-minute
+cooldown once Pi-hole's container is healthy again (`pihole-on`
+self-verifies before committing; a stale verification can never roll back a
+newer manual `pihole-on`, and notification state is kept separate from
+transition state). State transitions are `flock`-serialized with
+`pihole-on`/`pihole-off`: a manual `pihole-off` cancels a pending auto
+re-enable and is never overridden, and any successful `pihole-on` ends a
+pending rollback. `pihole-off` always restores the DHCP/VPN configuration,
+even when the switch looks off — so there is always a working recovery path.
+The tunnel unit uses `RestartMaxDelaySec`/`RestartSteps` (systemd ≥ 254).
 
 Notes: the guard timer heals VPN reconnects itself — manually re-running
 `pihole-on` is optional (it is idempotent). If `omarchy dns

@@ -16,6 +16,7 @@
 set -euo pipefail
 
 CONF=/etc/pihole-dns.conf
+# shellcheck disable=SC1090 # root-owned config, sourced like the wrappers do
 [ -f "$CONF" ] && . "$CONF"
 SSH_HOST="${SSH_HOST:-raspi}"
 LOCAL_PORT="${PIHOLE_UI_PORT:-18080}"
@@ -100,8 +101,10 @@ else
   echo "      sudo trust anchor $LOCAL_CA && sudo trust extract-compat"
 fi
 
-# Verify through the tunnel if it is up.
-if pihole-ui --status 2>/dev/null | grep -q "tunnel active"; then
+# Verify through the tunnel if it is up (the tunnel is the supervised user
+# service pihole-ui-tunnel.service; do not parse human-readable status —
+# check the service state directly).
+if systemctl --user is-active pihole-ui-tunnel.service >/dev/null 2>&1; then
   if curl -fsS --max-time 5 "https://127.0.0.1:$LOCAL_PORT/admin/" -o /dev/null 2>/dev/null; then
     echo "verified: HTTPS dashboard validates with the system trust store ✓"
   elif curl -fsS --cacert "$LOCAL_CA" --max-time 5 "https://127.0.0.1:$LOCAL_PORT/admin/" -o /dev/null 2>/dev/null; then
@@ -112,7 +115,6 @@ if pihole-ui --status 2>/dev/null | grep -q "tunnel active"; then
 else
   echo "no tunnel up — run 'pihole-ui' to open the dashboard (it will validate the certificate)"
 fi
-
 echo "CA public certificate kept at $LOCAL_CA (public; the CA private key stays on the Pi)"
 [ "$OK_NSS" = 1 ] || [ "$OK_SYSTEM" = 1 ] \
   || { echo "error: no trust store was updated" >&2; exit 1; }
