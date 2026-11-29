@@ -333,8 +333,10 @@ rejects everyone else, and no router/DHCP settings change.
   after Pi reboots, network interruptions and workstation reboots, and
   protects against duplicate tunnel processes. `pihole-ui --status`/`--close`
   inspect and stop it. Run `pihole-trust` once to install the local CA into
-  the system + Brave trust stores (public cert only; TLS validation is never
-  disabled). Locally the tunnel binds 18080 because 8080 on this workstation
+  Brave's trust store (always works) and the system trust store (needs a
+  sudo-capable shell: `pihole-trust` prints the exact `sudo trust anchor …`
+  command when it cannot run it itself; the public cert only is installed,
+  and TLS validation is never disabled). Locally the tunnel binds 18080 because 8080 on this workstation
   belongs to another service; `PIHOLE_UI_PORT`/`PIHOLE_REMOTE_PORT` in
   `/etc/pihole-dns.conf` override the ports.
 - Password: `pihole-password` opens Pi-hole's native interactive `pihole
