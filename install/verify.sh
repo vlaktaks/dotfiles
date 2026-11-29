@@ -339,6 +339,16 @@ for bin in /usr/local/bin/pihole-on /usr/local/bin/pihole-status /usr/local/bin/
            /usr/local/sbin/pihole-dns-apply /usr/local/sbin/pihole-dns-restore; do
   if [[ -x "$bin" ]]; then pass "$bin installed"; else warnmsg "$bin missing"; PFAIL=1; fi
 done
+# The user unit's ExecStart is authoritative; it may point at a user-local
+# guard copy (~/.local/bin) installed without sudo between installer runs.
+if exec_bin="$(systemctl --user show -p ExecStart --value pihole-dns-guard.service 2>/dev/null \
+     | sed -E 's/^.*path=([^; ]+).*$/\1/')"; then
+  if [[ -x "${exec_bin#\@}" && "$exec_bin" == *"pihole-dns-guard"* ]]; then
+    pass "guard unit ExecStart target executable: $exec_bin"
+  else
+    warnmsg "guard unit ExecStart target missing or unexpected: ${exec_bin:-<none>}"; PFAIL=1
+  fi
+fi
 if [[ -L /usr/local/bin/pihole-off && "$(readlink /usr/local/bin/pihole-off)" == pihole-on ]]; then
   pass "pihole-off symlinked to pihole-on"
 else
