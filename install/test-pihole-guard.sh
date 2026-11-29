@@ -113,6 +113,7 @@ EOF
 cat > "$TMP/bin/pihole-off" <<'EOF'
 #!/usr/bin/env bash
 echo "pihole-off-called flag=${PIHOLE_GUARD_ROLLBACK:-none}" >> "$LOGF"
+if [ "${FAKE_PIHOLE_OFF_FAIL:-0}" = 1 ]; then exit 1; fi
 rm -f "$HOME/.config/pihole-dns/state"
 if [ "${PIHOLE_GUARD_ROLLBACK:-}" != 1 ]; then
   g="$HOME/.config/pihole-dns/guard"
@@ -384,6 +385,46 @@ unset FAKE_SSH_HOSTKEY
 n=$(count_log "notify-send -a pihole-dns Pi-hole: SSH host key changed")
 [ "$n" = 0 ] && ok "host-key notification is throttled (1/hour)" \
   || bad "host-key throttle (count=$n)"
+
+# --- 19. stale verification: a newer manual pihole-on during retries wins -------
+newhome; enable_state # nothing resolvable: verification will fail
+cat > "$TMP/prefix/resolvectl" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = query ]; then
+  printf 'enabled_at=manual\n' > "$H/.config/pihole-dns/state"  # user re-enables mid-retries
+fi
+exit 1
+EOF
+chmod 755 "$TMP/prefix/resolvectl"
+PATH="$TMP/prefix:$PATH" HOME="$H" RESOLVE_DIR="$H/resolve" FAKE_WIRED_COUNT="$H/ipcount" \
+  bash "$GUARD" >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && ! logged "pihole-off-called" \
+  && ! grep -q '^rolled_back_at=' "$H/.config/pihole-dns/guard" 2>/dev/null \
+  && [ -f "$H/.config/pihole-dns/state" ] \
+  && ok "manual pihole-on during retries: stale verdict skipped, newer state kept" \
+  || bad "stale verification (rc=$rc)"
+
+# --- 20. rollback failure is notified (worst outcome = most visible) --------------
+newhome; enable_state
+export FAKE_PIHOLE_OFF_FAIL=1
+rc=$(run_guard)
+unset FAKE_PIHOLE_OFF_FAIL
+[ "$rc" = 1 ] \
+  && logged "notify-send -a pihole-dns Pi-hole: automatic rollback FAILED" \
+  && ok "rollback failure: explicit desktop notification" \
+  || bad "rollback-failure notify (rc=$rc)"
+
+# --- 21. notification timestamps live in a separate file (marker resurrection) ---
+newhome; enable_state # nothing resolvable → rollback
+rc=$(run_guard)
+if [ "$rc" = 1 ] \
+   && grep -q '^rolled_back_at=' "$H/.config/pihole-dns/guard" \
+   && ! grep -q '^notified_' "$H/.config/pihole-dns/guard" \
+   && grep -q '^notified_rollback_at=' "$H/.config/pihole-dns/notify"; then
+  ok "notify state separated: guard file holds transition state only"
+else
+  bad "notify state separation (guard=$(cat "$H/.config/pihole-dns/guard" 2>/dev/null))"
+fi
 
 echo
 echo "passed=$PASS failed=$FAIL"

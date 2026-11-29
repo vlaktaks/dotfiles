@@ -372,15 +372,21 @@ wired link to come up before judging the Pi-hole (the timer can fire before
 the network is ready — the 2026-11-29 boot race that wrongly rolled back a
 healthy setup; if the link never comes up it defers judgment instead of
 rolling back); it absorbs transient outages with retries (a Pi-hole reboot
-passes unnoticed); and only then rolls the DNS configuration back with a
-desktop notification (throttled to one per hour). After a guard rollback it
-probes the Pi over SSH every 15 minutes and re-enables filtering
-automatically once Pi-hole's container is healthy again (`pihole-on`
-self-verifies before committing). State transitions are `flock`-serialized
-with `pihole-on`/`pihole-off`: a manual `pihole-off` cancels a pending auto
+passes unnoticed; a hard Pi failure rolls back only after the retry budget,
+~6 min worst case, which is what keeps reboots from triggering false
+rollbacks); and only then rolls the DNS configuration back with a desktop
+notification (throttled to one per hour; a failed rollback gets its own
+explicit notification). After a guard rollback it re-checks the Pi every
+5-minute tick and re-enables filtering automatically after a 15-minute
+cooldown once Pi-hole's container is healthy again (`pihole-on`
+self-verifies before committing; a stale verification can never roll back a
+newer manual `pihole-on`, and notification state is kept separate from
+transition state). State transitions are `flock`-serialized with
+`pihole-on`/`pihole-off`: a manual `pihole-off` cancels a pending auto
 re-enable and is never overridden, and any successful `pihole-on` ends a
 pending rollback. `pihole-off` always restores the DHCP/VPN configuration,
 even when the switch looks off — so there is always a working recovery path.
+The tunnel unit uses `RestartMaxDelaySec`/`RestartSteps` (systemd ≥ 254).
 
 Notes: the guard timer heals VPN reconnects itself — manually re-running
 `pihole-on` is optional (it is idempotent). If `omarchy dns

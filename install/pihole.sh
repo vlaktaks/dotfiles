@@ -51,6 +51,11 @@ SBIN="${PIHOLE_SBIN_DIR:-/usr/local/sbin}"
 CONF_PATH="${PIHOLE_CONF:-/etc/pihole-dns.conf}"
 
 PIHOLE_IP="${PIHOLE_IP:-192.168.1.37}"
+# Remember which settings were EXPLICITLY overridden via the environment:
+# those are written through to an existing config (see below).
+ENV_SSH_OVERRIDE="${PIHOLE_SSH_HOST+x}"
+ENV_UI_OVERRIDE="${PIHOLE_UI_PORT+x}"
+ENV_REMOTE_OVERRIDE="${PIHOLE_REMOTE_PORT+x}"
 PIHOLE_SSH_HOST="${PIHOLE_SSH_HOST:-}"
 PIHOLE_WIRED_CONN="${PIHOLE_WIRED_CONN:-Wired connection 1}"
 PIHOLE_WIRED_IFACE="${PIHOLE_WIRED_IFACE:-enp42s0}"
@@ -79,9 +84,10 @@ ok "installed root wrappers pihole-dns-apply / pihole-dns-restore → $SBIN"
 # One-time migration: older installs put the user-level scripts in
 # /usr/local/bin (root-owned). The canonical home is now $BIN. Back up and
 # remove the legacy copies so PATH ordering can never select an obsolete
-# script again. Skipped when $BIN already IS the legacy dir (tests).
+# script again. Skipped when $BIN already IS the legacy dir (canonical-path
+# comparison, so trailing slashes cannot fool it).
 LEGACY_BIN="${PIHOLE_LEGACY_BIN_DIR:-/usr/local/bin}"
-if [ "$BIN" != "$LEGACY_BIN" ] && [ -d "$LEGACY_BIN" ]; then
+if [ "$(realpath -m "$BIN")" != "$(realpath -m "$LEGACY_BIN")" ] && [ -d "$LEGACY_BIN" ]; then
   LEGACY_FILES="pihole-on pihole-off pihole-status pihole-dns-guard pihole-ui pihole-password pihole-trust"
   HAVE_LEGACY=0
   for f in $LEGACY_FILES; do
@@ -92,9 +98,14 @@ if [ "$BIN" != "$LEGACY_BIN" ] && [ -d "$LEGACY_BIN" ]; then
     mkdir -p "$LEGACY_BK"
     for f in $LEGACY_FILES; do
       [ -e "$LEGACY_BIN/$f" ] || continue
-      cp -a "$LEGACY_BIN/$f" "$LEGACY_BK/$f" 2>/dev/null || true
-      sudo rm -f "$LEGACY_BIN/$f" >/dev/null 2>&1 || \
-        warn "could not remove legacy $LEGACY_BIN/$f (sudo unavailable?) — it stays, but $BIN takes precedence"
+      # Remove ONLY after the backup succeeded — a failed copy must never
+      # delete the only existing copy.
+      if cp -a "$LEGACY_BIN/$f" "$LEGACY_BK/$f" 2>/dev/null; then
+        sudo rm -f "$LEGACY_BIN/$f" >/dev/null 2>&1 || \
+          warn "could not remove legacy $LEGACY_BIN/$f (sudo unavailable?) — it stays, but $BIN takes precedence"
+      else
+        warn "could not back up legacy $LEGACY_BIN/$f — left in place"
+      fi
     done
     ok "migrated legacy /usr/local/bin copies → backup: $LEGACY_BK"
   fi
@@ -116,6 +127,14 @@ PIHOLE_SSH_HOST="${PIHOLE_SSH_HOST:-jp@192.168.1.37}"
 PIHOLE_UI_PORT="${PIHOLE_UI_PORT:-18080}"
 PIHOLE_REMOTE_PORT="${PIHOLE_REMOTE_PORT:-8443}"
 
+# Write explicit env overrides through to an existing config, so the config
+# file and the rendered units always agree (never a split configuration).
+conf_update() { # $1=key $2=value
+  sudo sed -i "s|^$1=.*|$1=\"$2\"|" "$CONF_PATH" >/dev/null 2>&1 \
+    && ok "updated $1 in $CONF_PATH" \
+    || warn "could not update $1 in $CONF_PATH (sudo unavailable?) — values may disagree"
+}
+
 if [ ! -f "$CONF_PATH" ]; then
   sudo tee "$CONF_PATH" >/dev/null <<EOF
 # Pi-hole DNS client configuration (installed by dotfiles install/pihole.sh)
@@ -133,7 +152,12 @@ EOF
   sudo chmod 644 "$CONF_PATH"
   ok "wrote $CONF_PATH"
 else
-  ok "$CONF_PATH already exists (left untouched)"
+  ok "$CONF_PATH exists"
+  # Explicit env overrides win and are written through (kept in sync).
+  [ -n "$ENV_SSH_OVERRIDE" ] && conf_update SSH_HOST "$PIHOLE_SSH_HOST"
+  [ -n "$ENV_UI_OVERRIDE" ] && conf_update PIHOLE_UI_PORT "$PIHOLE_UI_PORT"
+  [ -n "$ENV_REMOTE_OVERRIDE" ] && conf_update PIHOLE_REMOTE_PORT "$PIHOLE_REMOTE_PORT"
+  # Missing keys get appended (resolved values: override → existing → default).
   if ! grep -q '^PIHOLE_UI_PORT=' "$CONF_PATH"; then
     sudo tee -a "$CONF_PATH" >/dev/null <<EOF
 # Local side of the dashboard tunnel (the Pi keeps its own 127.0.0.1:8080).
@@ -172,16 +196,24 @@ sed -e "s|@LOCAL_PORT@|$PIHOLE_UI_PORT|" \
     "$SRC/systemd/pihole-ui-tunnel.service" > "$TUNNEL_NEW"
 if [ -f "$TUNNEL_UNIT" ] && cmp -s "$TUNNEL_UNIT" "$TUNNEL_NEW"; then
   rm -f "$TUNNEL_NEW" # unchanged — idempotent re-run leaves the tunnel alone
+  # …but still converge the activation: a previous run may have failed to
+  # start the service, or the user stopped it.
+  systemctl --user enable pihole-ui-tunnel.service >/dev/null 2>&1 || true
+  if ! systemctl --user is-active --quiet pihole-ui-tunnel.service >/dev/null 2>&1; then
+    systemctl --user start pihole-ui-tunnel.service >/dev/null 2>&1 || true
+  fi
   ok "pihole-ui-tunnel.service already current"
 else
   mv "$TUNNEL_NEW" "$TUNNEL_UNIT"
   WAS_ACTIVE=0
   systemctl --user is-active --quiet pihole-ui-tunnel.service >/dev/null 2>&1 && WAS_ACTIVE=1
   systemctl --user daemon-reload
-  systemctl --user enable --now pihole-ui-tunnel.service >/dev/null
+  systemctl --user enable --now pihole-ui-tunnel.service >/dev/null 2>&1 \
+    || warn "could not activate pihole-ui-tunnel.service — check 'systemctl --user status pihole-ui-tunnel.service'"
   if [ "$WAS_ACTIVE" = 1 ]; then
     # A healthy old tunnel must not keep running with stale ports/options.
-    systemctl --user restart pihole-ui-tunnel.service >/dev/null 2>&1 || true
+    systemctl --user restart pihole-ui-tunnel.service >/dev/null 2>&1 \
+      || warn "could not restart the active tunnel — new settings apply on the next reconnect"
   fi
   ok "installed pihole-ui-tunnel.service (user unit, supervised SSH tunnel, loopback only)"
 fi

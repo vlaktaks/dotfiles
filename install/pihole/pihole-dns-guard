@@ -59,8 +59,24 @@ ENABLE_TIMEOUT="${PIHOLE_GUARD_ENABLE_TIMEOUT:-90}"
 
 log() { logger -t pihole-dns "guard: $*"; }
 
-# guard_state_{set,get,del} — the guard's own shell-var state file.
-# (pihole-on/off own $STATE and only clear rolled_back_at in this file.)
+# State files:
+#  - $GUARD_STATE (guard): transition state ONLY (rolled_back_at). Written
+#    exclusively under the flock; pihole-on/off clear rolled_back_at in it.
+#  - $NOTIFY_STATE (notify): notification-throttle timestamps. Kept in a
+#    SEPARATE file so a concurrent read-modify-write of the throttle keys can
+#    never resurrect a rollback marker that a manual pihole-off just cleared.
+NOTIFY_STATE="$STATE_DIR/notify"
+notify_state_set() {
+  local tmp
+  tmp="$(mktemp)"
+  grep -v "^$1=" "$NOTIFY_STATE" 2>/dev/null > "$tmp" || true
+  printf '%s=%s\n' "$1" "$2" >> "$tmp"
+  mv "$tmp" "$NOTIFY_STATE"
+}
+notify_state_get() {
+  awk -F= -v k="$1" '$1==k { print $2; exit }' "$NOTIFY_STATE" 2>/dev/null || true
+}
+
 guard_state_set() {
   local tmp
   tmp="$(mktemp)"
@@ -93,21 +109,27 @@ notify() {
   local now last
   command -v notify-send >/dev/null 2>&1 || return 0
   now="$(date +%s)"
-  last="$(guard_state_get "notified_$1_at")"
+  last="$(notify_state_get "notified_$1_at")"
   [ -n "$last" ] || last=0
   [ "$((now - last))" -ge "$NOTIFY_THROTTLE" ] || return 0
   notify-send -a pihole-dns "$2" >/dev/null 2>&1 || true
-  guard_state_set "notified_$1_at" "$now"
+  notify_state_set "notified_$1_at" "$now"
 }
 
-# Drift check: VPN resolver re-claimed the default-route domain.
-heal_drift() {
-  if resolvectl status "$VPN_LINK" >/dev/null 2>&1; then
-    if resolvectl status "$VPN_LINK" 2>/dev/null | grep -qE 'DNS Domain: ~\.$'; then
-      sudo -n /usr/local/sbin/pihole-dns-apply >/dev/null 2>&1 || true
-      resolvectl flush-caches >/dev/null 2>&1 || true
+# Drift check: VPN resolver re-claimed the default-route domain. Serialized
+# with pihole-on/off and re-checks $STATE under the lock: re-applying the
+# divert AFTER a concurrent manual pihole-off would undo that off.
+heal_drift_locked() {
+  lock_acquire
+  if [ -f "$STATE" ]; then
+    if resolvectl status "$VPN_LINK" >/dev/null 2>&1; then
+      if resolvectl status "$VPN_LINK" 2>/dev/null | grep -qE 'DNS Domain: ~\.$'; then
+        sudo -n /usr/local/sbin/pihole-dns-apply >/dev/null 2>&1 || true
+        resolvectl flush-caches >/dev/null 2>&1 || true
+      fi
     fi
   fi
+  lock_release
 }
 
 wired_up() {
@@ -129,7 +151,7 @@ if [ -f "$STATE" ]; then
   # A successful enable (automatic or manual) ends any pending rollback.
   guard_state_del rolled_back_at
 
-  heal_drift
+  heal_drift_locked
 
   # Boot race: wait for the wired link before judging the Pi-hole.
   waited=0
@@ -143,11 +165,17 @@ if [ -f "$STATE" ]; then
     exit 0
   fi
 
+  # Stamp the enabled-state generation this verification belongs to: if a
+  # manual pihole-on/off rewrites or removes $STATE while we retry, our
+  # verdict is stale and must NOT roll the newer state back. Content, not
+  # mtime: the state file is one line, and pihole-on rewrites it each time.
+  state_stamp="$(cat "$STATE" 2>/dev/null)"
+
   ok=0
   tries=0
   while [ "$tries" -lt "$MAX_RETRIES" ]; do
     tries=$((tries + 1))
-    heal_drift # the VPN can reconnect mid-wait and reclaim ~.
+    heal_drift_locked # the VPN can reconnect mid-wait and reclaim ~.
     if verify; then ok=1; break; fi
     [ "$tries" -lt "$MAX_RETRIES" ] && sleep "$RETRY_INTERVAL"
   done
@@ -155,9 +183,9 @@ if [ -f "$STATE" ]; then
 
   log "verification failed after retries — checking state before rollback"
   lock_acquire
-  if [ ! -f "$STATE" ]; then
+  if [ ! -f "$STATE" ] || [ "$(cat "$STATE" 2>/dev/null)" != "$state_stamp" ]; then
     lock_release
-    log "state cleared meanwhile (manual pihole-off?) — skipping rollback"
+    log "state changed meanwhile (manual pihole-on/off?) — skipping rollback"
     exit 0
   fi
   guard_state_set rolled_back_at "$(date +%s)"
@@ -169,10 +197,13 @@ if [ -f "$STATE" ]; then
     ROLLBACK_OK=0
     log "pihole-off restore FAILED — manual intervention needed"
   fi
-  lock_release
   if [ "$ROLLBACK_OK" = 1 ]; then
     notify rollback "Pi-hole DNS disabled: Pi-hole unreachable — original DNS + VPN configuration restored"
+  else
+    # The worst outcome (DNS still broken) must be the most visible.
+    notify rollback_failed "Pi-hole: automatic rollback FAILED — DNS may be broken; run 'pihole-off' manually"
   fi
+  lock_release
   exit 1
 fi
 
@@ -200,7 +231,7 @@ if ! echo "$out" | grep -q 'container: running (health healthy)'; then
   # instead of failing silently (the tunnel service retries with backoff).
   if echo "$out" | grep -q "REMOTE HOST IDENTIFICATION HAS CHANGED"; then
     log "SSH host key mismatch — refusing to reconnect (fail-closed)"
-    notify hostkey "Pi-hole: SSH host key changed — verify the key, then run: ssh-keygen -R 192.168.1.37"
+    notify hostkey "Pi-hole: SSH host key changed — verify the key, then run: ssh-keygen -R ${SSH_HOST##*@}"
   fi
   lock_acquire
   [ -n "$(guard_state_get rolled_back_at)" ] && guard_state_set rolled_back_at "$now"

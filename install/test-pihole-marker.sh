@@ -96,6 +96,18 @@ PIHOLE_GUARD_ROLLBACK=1 HOME="$H" bash "$SHIM/pihole-off" >/dev/null 2>&1
   && ok "guard rollback (PIHOLE_GUARD_ROLLBACK=1): marker kept" \
   || bad "guard rollback kept marker (guard: $(cat "$H/.config/pihole-dns/guard"))"
 
+# --- 5. guard flags without the held lock are refused (no silent unlock) ----------
+set_guard 'rolled_back_at=123'
+OUT="$(PIHOLE_GUARD_ROLLBACK=1 HOME="$H" bash "$SHIM/pihole-off" 2>&1 || true)"
+echo "$OUT" | grep -q "internal error: guard flag set without holding the state lock" \
+  && ok "PIHOLE_GUARD_ROLLBACK=1 without the lock: refused" \
+  || bad "rollback flag without lock (out: $OUT)"
+rm -f "$H/.config/pihole-dns/state"
+OUT="$(PIHOLE_GUARD_REENABLE=1 HOME="$H" bash "$ON" 2>&1 || true)"
+echo "$OUT" | grep -q "internal error: guard flag set without holding the state lock" \
+  && ok "PIHOLE_GUARD_REENABLE=1 without the lock: refused" \
+  || bad "reenable flag without lock (out: $OUT)"
+
 echo
 echo "passed=$PASS failed=$FAIL"
 exit "$FAIL"

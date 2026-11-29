@@ -47,6 +47,20 @@ guard_marker_clear() {
   mv "$tmp" "$g"
 }
 
+# The guard sets PIHOLE_GUARD_ROLLBACK/REENABLE when it performs a transition
+# INSIDE its own critical section (it holds the shared lock). Refuse to run
+# without that lock held: a future caller setting the flag by mistake must
+# not silently execute an unsynchronized transition.
+guard_lock_assert() {
+  exec 8>"$LOCK"
+  if flock -n 8; then
+    exec 8>&-
+    echo "internal error: guard flag set without holding the state lock" >&2
+    exit 1
+  fi
+  exec 8>&-
+}
+
 # --- Mullvad DNS interplay ------------------------------------------------------
 # Mullvad's DNS blocking (its default "block ads/trackers/malware" mode) makes
 # the kernel reject DNS to any server except Mullvad's own resolver — including
@@ -133,6 +147,8 @@ pihole-off)
   if [ "${PIHOLE_GUARD_ROLLBACK:-}" != 1 ]; then
     exec 9>"$LOCK"
     flock 9
+  else
+    guard_lock_assert
   fi
   RESTORE_OK=1
   sudo -n /usr/local/sbin/pihole-dns-restore >/dev/null 2>&1 || RESTORE_OK=0
@@ -161,6 +177,8 @@ mkdir -p "$STATE_DIR"
 if [ "${PIHOLE_GUARD_REENABLE:-}" != 1 ]; then
   exec 9>"$LOCK"
   flock 9
+else
+  guard_lock_assert
 fi
 mullvad_prev_save
 mullvad_point_at_pihole

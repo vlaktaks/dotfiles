@@ -387,8 +387,9 @@ else
 fi
 if [ -f "$HOME/.config/systemd/user/pihole-ui-tunnel.service" ] \
    && grep -q -- '-L 127.0.0.1:' "$HOME/.config/systemd/user/pihole-ui-tunnel.service" \
-   && grep -q 'Restart=on-failure' "$HOME/.config/systemd/user/pihole-ui-tunnel.service"; then
-  pass "pihole-ui-tunnel.service installed (loopback-only, supervised restart)"
+   && grep -q 'Restart=always' "$HOME/.config/systemd/user/pihole-ui-tunnel.service" \
+   && grep -q 'RestartMaxDelaySec=60' "$HOME/.config/systemd/user/pihole-ui-tunnel.service"; then
+  pass "pihole-ui-tunnel.service installed (loopback-only, supervised restart with backoff)"
 else
   warnmsg "pihole-ui-tunnel.service missing or malformed — re-run install/pihole.sh"
 fi
