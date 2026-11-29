@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# root-only cleanup of artifacts an accidental root run of install/pihole.sh
+# created in /root. EXACT-CONTENT MATCH ONLY: nothing is removed unless it is
+# byte-identical to what the installer writes, so no other root data can ever
+# be touched. Usage: sudo bash root-cleanup <pihole-src-dir>
+#                       pkexec bash root-cleanup <pihole-src-dir>
+set -euo pipefail
+
+SRC="${1:?usage: root-cleanup <pihole-src-dir>}"
+[ "$(id -u)" = 0 ] || { echo "root required" >&2; exit 1; }
+
+SSH_HOST="${PIHOLE_SSH_HOST:-jp@192.168.1.37}"
+
+cmp -s "$SRC/systemd/pihole-dns-guard.service" /root/.config/systemd/user/pihole-dns-guard.service 2>/dev/null \
+  && rm -f /root/.config/systemd/user/pihole-dns-guard.service
+cmp -s "$SRC/systemd/pihole-dns-guard.timer" /root/.config/systemd/user/pihole-dns-guard.timer 2>/dev/null \
+  && rm -f /root/.config/systemd/user/pihole-dns-guard.timer
+rmdir /root/.config/systemd/user /root/.config/systemd /root/.config 2>/dev/null || true
+
+TMPSSH="$(mktemp)"
+printf '\nHost raspi\n    HostName %s\n    User %s\n' \
+  "${SSH_HOST#*@}" "${SSH_HOST%@*}" > "$TMPSSH"
+if cmp -s "$TMPSSH" /root/.ssh/config 2>/dev/null; then
+  rm -f /root/.ssh/config
+  rmdir /root/.ssh 2>/dev/null || true
+fi
+rm -f "$TMPSSH"
+
+echo "root artifacts cleaned (exact-match only)"
+ls -la /root/ | sed 's/^/  /'
