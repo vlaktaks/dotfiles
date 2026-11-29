@@ -17,10 +17,14 @@ ExecStart=/usr/bin/ssh -N -T \
   -L 127.0.0.1:@LOCAL_PORT@:127.0.0.1:@REMOTE_PORT@ \
   raspi
 # Auto-recovery: restart whenever the connection drops (Pi reboot, network
-# interruption). No rate limit — the Pi may stay down for a long time; one
-# connection attempt every 8 s is negligible load.
+# interruption). First retry after 8 s; the delay backs off to 60 s across
+# repeated failures (e.g. a changed Pi host key would otherwise spam sshd's
+# journal every 8 s forever), and resets after a successful connection.
+# No rate limit on top: the Pi may stay down for a long time.
 Restart=on-failure
 RestartSec=8
+RestartMaxDelaySec=60
+RestartSteps=2
 StartLimitIntervalSec=0
 
 [Install]

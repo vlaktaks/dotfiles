@@ -115,7 +115,8 @@ unset FAKE_HTTPS_OK FAKE_CACERT_OK
 grep -q -- '-L 127.0.0.1:@LOCAL_PORT@:127.0.0.1:@REMOTE_PORT@' "$UNIT_TMPL" \
   && ok "unit: both ends of the forward bind loopback only" || bad "unit: loopback forward"
 grep -q 'Restart=on-failure' "$UNIT_TMPL" && grep -q 'RestartSec=8' "$UNIT_TMPL" \
-  && ok "unit: supervised restart" || bad "unit: restart policy"
+  && grep -q 'RestartMaxDelaySec=60' "$UNIT_TMPL" && grep -q 'RestartSteps=2' "$UNIT_TMPL" \
+  && ok "unit: supervised restart with bounded backoff" || bad "unit: restart policy"
 grep -q 'StartLimitIntervalSec=0' "$UNIT_TMPL" \
   && ok "unit: no restart rate limit (long Pi outages tolerated)" || bad "unit: rate limit"
 grep -q 'WantedBy=default.target' "$UNIT_TMPL" \
