@@ -3,5 +3,138 @@
   "update": "disable",
   "plugins": [
     "@dietrichgebert/ponytail"
+  ],
+  "provider": {
+    "omniroute": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "OmniRoute",
+      "options": {
+        "baseURL": "http://localhost:20128/v1",
+        "apiKey": "sk_omniroute"
+      },
+      "models": {
+        "auto": {
+          "name": "OmniRoute Auto"
+        },
+        "claude-sonnet-4-5-thinking": {
+          "name": "claude-sonnet-4-5-thinking"
+        },
+        "claude-opus-4-5-thinking": {
+          "name": "claude-opus-4-5-thinking"
+        },
+        "gemini-3.1-pro-high": {
+          "name": "gemini-3.1-pro-high"
+        },
+        "gemini-3-flash": {
+          "name": "gemini-3-flash"
+        }
+      }
+    },
+    "magnitude": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Magnitude",
+      "options": {
+        "baseURL": "http://127.0.0.1:10100/inference/v1",
+        "apiKey": "magnitude-local"
+      },
+      "models": {
+        "qwen3.5-4b:gguf:q4": {
+          "name": "Magnitude Qwen3.5 4B (local)",
+          "limit": {
+            "context": 262144,
+            "output": 16384
+          }
+        },
+        "qwen3.6-35b-a3b:gguf:q4": {
+          "name": "Magnitude Qwen3.6 35B-A3B (local)",
+          "limit": {
+            "context": 262144,
+            "output": 16384
+          }
+        }
+      }
+    }
+  },
+  "mcp": {
+    "servers": {
+      "browse": {
+        "type": "local",
+        "command": [
+          "/home/jp/.local/bin/browse",
+          "mcp"
+        ],
+        "cwd": "/home/jp",
+        "pool": true,
+        "environment": {
+          "OPENCODE_BROWSER_RUNTIME": "auto-update"
+        }
+      },
+      "email-mcp": {
+        "type": "local",
+        "command": [
+          "/home/jp/.local/bin/email-mcp"
+        ],
+        "environment": {
+          "PYTHONUNBUFFERED": "1"
+        }
+      }
+    }
+  },
+  "permissions": [
+    {
+      "action": "email_mcp_email_accounts",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "email_mcp_list_messages",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "email_mcp_search_messages",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "email_mcp_read_message",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "email_mcp_read_thread",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "email_mcp_list_spam",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "email_mcp_draft_new",
+      "resource": "*",
+      "effect": "ask"
+    },
+    {
+      "action": "email_mcp_draft_reply",
+      "resource": "*",
+      "effect": "ask"
+    },
+    {
+      "action": "email_mcp_send_draft",
+      "resource": "*",
+      "effect": "ask"
+    },
+    {
+      "action": "email_mcp_move_to_folder",
+      "resource": "*",
+      "effect": "ask"
+    },
+    {
+      "action": "email_mcp_delete_permanently",
+      "resource": "*",
+      "effect": "ask"
+    }
   ]
 }
