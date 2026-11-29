@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- **Pi-hole guard boot race** (`install/pihole/pihole-dns-guard`): the guard timer fires 2 min after the machine boots, which can be before the wired link is up — it verified DNS too early, concluded the Pi-hole was broken, and permanently rolled back a healthy setup (2026-11-29: rollback + notification 5 s after the session started, link up 1 s later). The guard now waits for the wired link before judging the Pi-hole, retries verification through transient outages (a Pi-hole reboot passes unnoticed), rolls back only when verification keeps failing, and re-enables filtering automatically after a guard rollback once the Pi answers over SSH (15-min cooldown; `pihole-on` self-verifies before committing). Rollback/re-enable notifications are throttled to one per hour per kind; a manual `pihole-off` is never overridden (the rollback marker is cleared by the next successful enable, however caused). New regression suite: `install/test-pihole-guard.sh` (10/10).
+
 ### Added
 - Added **Pi-hole DNS client** (`install/pihole.sh`, `install/pihole/`): `pihole-on` / `pihole-off` / `pihole-status` / `pihole-dns-guard` for the Omarchy workstation.
   - `pihole-on`: rewires the wired NetworkManager profile to the Pi-hole, diverts the Mullvad resolver's `~.` route-domain claim (no silent VPN DNS bypass), verifies connectivity AND blocking end-to-end (systemd-resolved stub), and rolls back automatically on failure. Idempotent and drift-healing (re-run after VPN reconnects).
