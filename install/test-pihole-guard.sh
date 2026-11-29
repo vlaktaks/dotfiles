@@ -244,6 +244,14 @@ else
   bad "marker cleanup after manual re-enable (rc=$rc)"
 fi
 
+# --- 11. corrupt rollback marker → silent no-op (no probe, no re-enable) ----------
+newhome
+guard_file "rolled_back_at=not-a-number"
+rc=$(run_guard)
+[ "$rc" = 0 ] && ! logged pihole-on && ! logged ssh \
+  && ok "corrupt marker: ignored, no re-enable attempt" \
+  || bad "corrupt marker (rc=$rc)"
+
 echo
 echo "passed=$PASS failed=$FAIL"
 exit "$FAIL"

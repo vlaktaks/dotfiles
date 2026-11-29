@@ -41,6 +41,7 @@ VPN_LINK="${VPN_LINK:-wg0-mullvad}"
 #  - NOTIFY_THROTTLE: at most one notification of each kind per interval.
 READY_TIMEOUT="${PIHOLE_GUARD_READY_TIMEOUT:-120}"
 READY_POLL="${PIHOLE_GUARD_READY_POLL:-5}"
+[ "$READY_POLL" -ge 1 ] 2>/dev/null || READY_POLL=1 # never busy-spin
 RETRY_INTERVAL="${PIHOLE_GUARD_RETRY_INTERVAL:-15}"
 MAX_RETRIES="${PIHOLE_GUARD_MAX_RETRIES:-8}"
 REENABLE_COOLDOWN="${PIHOLE_GUARD_REENABLE_COOLDOWN:-900}"
@@ -144,6 +145,7 @@ fi
 [ -f "$GUARD_STATE" ] || exit 0
 rolled="$(guard_state_get rolled_back_at)"
 [ -n "$rolled" ] || exit 0
+case "$rolled" in *[!0-9]*) exit 0 ;; esac # corrupt marker: stay off, retry next run
 
 now="$(date +%s)"
 if [ "$((now - rolled))" -lt "$REENABLE_COOLDOWN" ]; then
