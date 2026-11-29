@@ -22,6 +22,7 @@ run_step "Addy Osmani agent skills" "$SCRIPT_DIR/agent-skills.sh" "$REPO_ROOT"
 run_step "Ollama" "$SCRIPT_DIR/ollama.sh" "$REPO_ROOT"
 run_step "Magnitude" "$SCRIPT_DIR/magnitude.sh" "$REPO_ROOT"
 run_step "Email MCP (Outlook)" "$SCRIPT_DIR/email.sh" "$REPO_ROOT"
+run_step "Pi-hole DNS client" "$SCRIPT_DIR/pihole.sh" "$REPO_ROOT"
 
 run_step "Verification" "$SCRIPT_DIR/verify.sh" "$REPO_ROOT" || true
 

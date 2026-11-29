@@ -1,0 +1,9 @@
+[Unit]
+Description=Pi-hole DNS guard (heal VPN resolver drift, rollback on failure)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# pihole-ui — open the Pi-hole admin dashboard (HTTPS) in the browser over an
+# SSH tunnel. The Pi-hole webserver serves TLS on its loopback 8443 (remote,
+# unchanged); the tunnel binds 127.0.0.1:18080 on this machine only (never
+# exposed to the LAN; local 8080 belongs to another service).
+#
+#   pihole-ui            open https://127.0.0.1:18080/admin/ (reuses an existing tunnel)
+#   pihole-ui --status   show tunnel state
+#   pihole-ui --close    close the tunnel
+#
+# TLS is validated normally (system trust store). Run `pihole-trust` once to
+# install the Pi-hole local CA. Tunnel lifecycle uses a per-user SSH
+# ControlMaster socket (no duplicates, clean shutdown); no root needed.
+set -euo pipefail
+
+CONF=/etc/pihole-dns.conf
+[ -f "$CONF" ] && . "$CONF"
+SSH_HOST="${SSH_HOST:-raspi}"
+# The Pi publishes HTTPS on ITS loopback 8443 (remote side, unchanged).
+# Locally we bind 127.0.0.1:18080.
+REMOTE_PORT="${PIHOLE_REMOTE_PORT:-8443}"
+LOCAL_PORT="${PIHOLE_UI_PORT:-18080}"
+# The control socket name embeds the forwarding config: a socket from an
+# older/different tunnel (e.g. the pre-HTTPS 8080 one) is never mistaken for
+# this one.
+CTL="${XDG_RUNTIME_DIR:-/tmp}/pihole-ui-${UID}-${LOCAL_PORT}-${REMOTE_PORT}.ctl"
+URL="https://127.0.0.1:$LOCAL_PORT/admin/"
+LOCAL_CA="$HOME/.local/share/pihole/ca.crt"
+
+case "${1:-}" in
+--status)
+  if [ -S "$CTL" ] && ssh -S "$CTL" -O check "$SSH_HOST" >/dev/null 2>&1; then
+    echo "tunnel active → $URL"
+  else
+    echo "no tunnel"
+  fi
+  exit 0
+  ;;
+--close)
+  if [ -S "$CTL" ]; then
+    ssh -S "$CTL" -O exit "$SSH_HOST" >/dev/null 2>&1 || true
+  fi
+  echo "tunnel closed"
+  exit 0
+  ;;
+esac
+
+ssh_alive() { ssh -o BatchMode=yes -o ConnectTimeout=5 "$SSH_HOST" true 2>/dev/null; }
+
+# Reuse an existing tunnel when its control socket is alive.
+if [ -S "$CTL" ] && ssh -S "$CTL" -O check "$SSH_HOST" >/dev/null 2>&1; then
+  echo "reusing existing tunnel"
+else
+  if ! ssh_alive; then
+    echo "error: cannot reach $SSH_HOST over SSH" >&2
+    echo "hint: try 'ssh $SSH_HOST'" >&2
+    exit 1
+  fi
+  # Confirm the HTTPS dashboard answers on the Pi, validated against its local
+  # CA (explicit trust, no insecure bypass flags).
+  ssh -o BatchMode=yes "$SSH_HOST" \
+    "curl -fsS --cacert /opt/pihole/tls/ca.crt --max-time 5 https://127.0.0.1:$REMOTE_PORT/admin/ -o /dev/null" 2>/dev/null \
+    || { echo "error: Pi-hole HTTPS dashboard not answering on the Pi at 127.0.0.1:$REMOTE_PORT" >&2
+         echo "hint: check pihole-status; the Pi-side setup generates the certificate" >&2
+         exit 1; }
+  # -f: background, -N: no remote command, -M/-S: ControlMaster socket.
+  # ExitOnForwardFailure makes a port conflict a hard error instead of a
+  # silent half-open tunnel. Both ends bind loopback only.
+  ssh -f -N -M -S "$CTL" -o ExitOnForwardFailure=yes -o BatchMode=yes \
+    -L "127.0.0.1:$LOCAL_PORT:127.0.0.1:$REMOTE_PORT" "$SSH_HOST" \
+    || { echo "error: could not establish the tunnel (is $LOCAL_PORT already in use?)" >&2; exit 1; }
+  sleep 1
+fi
+
+# Validate TLS through the tunnel — normally, with the system store; fall back
+# to the fetched local CA copy if the trust store isn't set up yet (still
+# explicit trust, not an insecure bypass).
+if curl -fsS --max-time 5 "$URL" -o /dev/null 2>/dev/null; then
+  :
+elif [ -f "$LOCAL_CA" ] && curl -fsS --cacert "$LOCAL_CA" --max-time 5 "$URL" -o /dev/null 2>/dev/null; then
+  echo "note: certificate validated via the local CA copy — run 'pihole-trust' for browser-wide trust"
+else
+  echo "error: HTTPS dashboard not reachable or not trusted at $URL" >&2
+  echo "hint: run 'pihole-trust' once to install the Pi-hole local CA, then retry" >&2
+  exit 1
+fi
+
+echo "opening $URL"
+if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+  xdg-open "$URL" >/dev/null 2>&1 \
+    || omarchy launch browser "$URL" >/dev/null 2>&1 \
+    || { echo "browser failed to start — open manually: $URL"; exit 0; }
+else
+  echo "no graphical session detected — open manually: $URL"
+fi

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Root-owned wrapper: apply the Pi-hole DNS switch for `pihole-on`.
+#
+# This is the ONLY privileged entry point the client needs; it performs fixed
+# operations with values from the root-owned /etc/pihole-dns.conf. The sudoers
+# drop-in grants it passwordless; nothing else in the client stack runs as root.
+# Exits non-zero if the core (nmcli) changes fail, so the caller can roll back.
+set -euo pipefail
+
+CONF=/etc/pihole-dns.conf
+[ -f "$CONF" ] || exit 1
+# shellcheck disable=SC1091
+. "$CONF"
+
+[ -n "${PIHOLE_IP:-}" ] && [ -n "${WIRED_CONN:-}" ] && [ -n "${WIRED_IFACE:-}" ] || exit 1
+VPN_LINK="${VPN_LINK:-wg0-mullvad}"
+
+# Point the wired profile at the Pi-hole and stop DHCP DNS from reappearing.
+nmcli connection modify "$WIRED_CONN" \
+  ipv4.ignore-auto-dns yes ipv4.dns "$PIHOLE_IP" \
+  ipv6.ignore-auto-dns yes ipv6.dns ""
+nmcli device reapply "$WIRED_IFACE" >/dev/null 2>&1 || nmcli connection up "$WIRED_CONN" >/dev/null
+
+# Divert the VPN resolver's ~. route-domain claim, or DNS queries would
+# silently bypass the Pi-hole through the VPN (best effort; the caller's
+# verification catches a real bypass).
+if resolvectl status "$VPN_LINK" >/dev/null 2>&1; then
+  resolvectl domain "$VPN_LINK" '~pihole-off' >/dev/null 2>&1 || true
+  resolvectl default-route "$VPN_LINK" false >/dev/null 2>&1 || true
+fi
+resolvectl flush-caches >/dev/null 2>&1 || true
+exit 0

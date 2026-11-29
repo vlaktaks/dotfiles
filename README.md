@@ -308,6 +308,67 @@ email-mcp login outlook --write             # once, when you want draft/send/mov
 
 Secrets live in `~/.config/opencode/secrets/` (0700/0600), outside Git. Disconnect any time with `email-mcp revoke outlook` plus the Microsoft consent page.
 
+## Pi-hole DNS filtering (`pihole-on` / `pihole-off` / `pihole-status`)
+
+Point this workstation's DNS at the Pi-hole on the Raspberry Pi (deployed from the
+`raspi-config` repo) and back. Only this machine queries it; the firewall on the Pi
+rejects everyone else, and no router/DHCP settings change.
+
+- `pihole-on` — enable filtering: rewires the wired NetworkManager profile to the
+  Pi-hole, diverts the Mullvad VPN's `~.` DNS route-domain claim AND points
+  Mullvad's own DNS at the Pi (`mullvad dns set custom` — Mullvad's DNS
+  blocking otherwise rejects DNS to any server but its own, even on the LAN;
+  verified EPERM on UDP 53), verifies connectivity AND a
+  live blocked domain, then records state and starts the guard timer. If
+  verification fails it rolls back automatically.
+- `pihole-off` — restore the original DHCP/VPN DNS configuration **and the
+  previous Mullvad DNS setting (including its content-block toggles)**.
+  Idempotent, and always restores even when the switch looks off.
+- `pihole-status` — client mode, per-link DNS servers, filtering proof, and remote
+  container health/gravity stats. Never prints credentials.
+- Dashboard: `pihole-ui` opens `https://127.0.0.1:18080/admin/` through a
+  loopback-only SSH tunnel to the Pi's HTTPS port (127.0.0.1:8443, FTL-native
+  TLS with a local CA). Reuses the tunnel on repeat runs (`pihole-ui
+  --status`/`--close`). Run `pihole-trust` once to install the local CA into
+  the system + Brave trust stores (public cert only; TLS validation is never
+  disabled). Locally the tunnel binds 18080 because 8080 on this workstation
+  belongs to another service; `PIHOLE_UI_PORT`/`PIHOLE_REMOTE_PORT` in
+  `/etc/pihole-dns.conf` override the ports.
+- Password: `pihole-password` opens Pi-hole's native interactive `pihole
+  setpassword` over a real SSH pseudo-terminal (sudo authenticates first,
+  hidden input at Pi-hole's prompts, nothing in argv/history; exit status
+  propagated — success is never reported on failure or cancellation). The web
+  UI (Settings → Web admin password) is the equivalent native path. Changes
+  persist across container recreation and reboots — the compose environment
+  carries no password (it is seeded only on first boot via a temporary,
+  trap-cleaned override) and **no plaintext password record exists anywhere**.
+  Recovery: `pihole-password` again (no old password needed).
+
+Installed by `install/pihole.sh` (part of `install/install.sh`; needs your sudo
+password once, at install time). Privileged work is confined to two root-owned
+wrappers, `/usr/local/sbin/pihole-dns-apply` and `pihole-dns-restore` (fixed
+operations, values from the root-owned `/etc/pihole-dns.conf`); a passwordless
+sudoers drop-in grants only those two paths:
+
+```bash
+sudo visudo -f /etc/sudoers.d/90-pihole-client
+# jp ALL=(root) NOPASSWD: /usr/local/sbin/pihole-dns-apply, /usr/local/sbin/pihole-dns-restore
+```
+
+A user-level guard timer (`pihole-dns-guard.timer`, every 5 min + 2 min after
+boot) keeps the setup honest: it re-diverts the Mullvad resolver when the VPN
+reclaims the `~.` route domain after a reconnect/reboot, and it rolls the DNS
+configuration back automatically (with a desktop notification) if connectivity
+or filtering breaks. `pihole-off` always restores the DHCP/VPN configuration,
+even when the switch looks off — so there is always a working recovery path.
+
+Notes: re-run `pihole-on` after the Mullvad tunnel reconnects (it re-claims `~.`;
+the command is idempotent — the guard timer also re-applies the divert). If
+`omarchy dns Cloudflare|Google|Custom` was used, the NM global-DNS drop-in
+overrides `pihole-on` — run `omarchy dns DHCP` first (`pihole-status` warns
+about this). Full deployment details live in the `raspi-config` repo
+(`docs/pihole.md`).
+
 ## Updating upstream tools and skills
 
 Upstream sources and installed versions are recorded in `sources/manifests/upstream.json`. `sources/` contains **curated, pinned snapshots** of only the upstream material needed to reproduce/update managed artifacts (not full upstream repos/worked examples/tests/assets).

@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# pihole-trust — install the Pi-hole local CA into this workstation's trust
+# stores so the HTTPS dashboard (https://127.0.0.1:18080/admin/) validates
+# without browser warnings.
+#
+# 1. Fetches the CA's PUBLIC certificate from the Pi over SSH (public material
+#    only — private keys never leave the Pi). Atomic: temp file + rename, so a
+#    failed fetch never destroys a previously good copy.
+# 2. Installs it into Brave/Chromium's NSS store (~/.pki/nssdb) — no root,
+#    idempotent (replaces any previous Pi-hole CA entry).
+# 3. Installs it into the system trust store via sudo -n only (never hangs in
+#    a non-interactive shell; when unavailable, Brave is already covered).
+# 4. Verifies the chain through the tunnel if one is up.
+#
+# Never disables TLS verification, never uses browser error-override flags.
+set -euo pipefail
+
+CONF=/etc/pihole-dns.conf
+[ -f "$CONF" ] && . "$CONF"
+SSH_HOST="${SSH_HOST:-raspi}"
+LOCAL_PORT="${PIHOLE_UI_PORT:-18080}"
+LOCAL_CA_DIR="$HOME/.local/share/pihole"
+LOCAL_CA="$LOCAL_CA_DIR/ca.crt"
+PIN_FILE="$LOCAL_CA_DIR/ca.pin"
+
+PIN_ARG=""
+case "${1:-}" in
+  --pin) PIN_ARG="${2:-}"; [ -n "$PIN_ARG" ] || { echo "usage: pihole-trust [--pin <sha256>]" >&2; exit 1; } ;;
+  "") ;;
+  *) echo "usage: pihole-trust [--pin <sha256>]" >&2; exit 1 ;;
+esac
+
+OK_NSS=0; OK_SYSTEM=0
+
+mkdir -p "$LOCAL_CA_DIR"
+echo "fetching the Pi-hole CA public certificate from the Pi..."
+TMPCA="$(mktemp "$LOCAL_CA_DIR/.ca.XXXXXX")"
+trap 'rm -f "$TMPCA"' EXIT
+ssh -o BatchMode=yes -o ConnectTimeout=5 "$SSH_HOST" 'cat /opt/pihole/tls/ca.crt' > "$TMPCA" \
+  || { echo "error: could not fetch the CA from the Pi" >&2; exit 1; }
+grep -q "BEGIN CERTIFICATE" "$TMPCA" || { echo "error: not a certificate — aborting" >&2; exit 1; }
+mv "$TMPCA" "$LOCAL_CA"
+chmod 644 "$LOCAL_CA"
+
+echo "== CA identity — VERIFY this fingerprint before trusting =="
+openssl x509 -in "$LOCAL_CA" -noout -sha256 -fingerprint -subject -dates | sed 's/^/   /'
+echo "=============================================================="
+
+# Fingerprint pinning: installs are refused unless the fetched CA matches the
+# admin-approved pin (recorded at first approval) — a rotated/rogue CA cannot
+# be silently substituted later.
+FP="$(openssl x509 -in "$LOCAL_CA" -noout -sha256 -fingerprint 2>/dev/null | awk -F= '/Fingerprint=/{print $2; exit}' | tr -d ' :')"
+if [ -n "$PIN_ARG" ]; then
+  if [ "$PIN_ARG" != "$FP" ]; then
+    echo "error: CA fingerprint mismatch — refusing to install" >&2
+    echo "       fetched: $FP" >&2
+    echo "       given:   $PIN_ARG" >&2
+    exit 1
+  fi
+  mkdir -p "$LOCAL_CA_DIR"
+  printf '%s\n' "$FP" > "$PIN_FILE"
+  chmod 600 "$PIN_FILE"
+  echo "fingerprint verified and pinned ($FP)"
+elif [ -f "$PIN_FILE" ]; then
+  STORED="$(cat "$PIN_FILE")"
+  if [ "$STORED" != "$FP" ]; then
+    echo "error: CA changed since it was pinned (stored $STORED, fetched $FP)" >&2
+    echo "       refusing to install — verify with the Pi admin before re-pinning" >&2
+    exit 1
+  fi
+  echo "fingerprint matches the stored pin ($FP)"
+else
+  echo "no pin stored — nothing installed yet." >&2
+  echo "verify the fingerprint above, then run:  pihole-trust --pin <sha256>" >&2
+  exit 0
+fi
+
+# Brave/Chromium (user NSS database): replace any previous entry, idempotent.
+if command -v certutil >/dev/null 2>&1; then
+  mkdir -p "$HOME/.pki/nssdb"
+  certutil -d "sql:$HOME/.pki/nssdb" -D -n "Pi-hole local CA" >/dev/null 2>&1 || true
+  if certutil -d "sql:$HOME/.pki/nssdb" -A -n "Pi-hole local CA" -t "C,," -i "$LOCAL_CA" >/dev/null 2>&1; then
+    echo "installed into Brave/Chromium trust store (NSS)"
+    OK_NSS=1
+  else
+    echo "warning: NSS import failed (close Brave and re-run pihole-trust)"
+  fi
+else
+  echo "warning: certutil not found — install 'nss' (sudo pacman -S nss) and re-run"
+fi
+
+# System trust store (p11-kit anchors) — sudo -n only, never interactive here.
+if sudo -n trust anchor "$LOCAL_CA" >/dev/null 2>&1 \
+   && sudo -n trust extract-compat >/dev/null 2>&1; then
+  echo "installed into the system trust store (p11-kit)"
+  OK_SYSTEM=1
+else
+  echo "note: system trust store not updated (sudo unavailable in this shell)."
+  echo "      Brave is covered by the NSS install above; for other apps run once:"
+  echo "      sudo trust anchor $LOCAL_CA && sudo trust extract-compat"
+fi
+
+# Verify through the tunnel if it is up.
+if pihole-ui --status 2>/dev/null | grep -q "tunnel active"; then
+  if curl -fsS --max-time 5 "https://127.0.0.1:$LOCAL_PORT/admin/" -o /dev/null 2>/dev/null; then
+    echo "verified: HTTPS dashboard validates with the system trust store ✓"
+  elif curl -fsS --cacert "$LOCAL_CA" --max-time 5 "https://127.0.0.1:$LOCAL_PORT/admin/" -o /dev/null 2>/dev/null; then
+    echo "verified against the fetched CA copy ✓ (system store not updated)"
+  else
+    echo "warning: HTTPS validation failed — run 'pihole-ui' first"
+  fi
+else
+  echo "no tunnel up — run 'pihole-ui' to open the dashboard (it will validate the certificate)"
+fi
+
+echo "CA public certificate kept at $LOCAL_CA (public; the CA private key stays on the Pi)"
+[ "$OK_NSS" = 1 ] || [ "$OK_SYSTEM" = 1 ] \
+  || { echo "error: no trust store was updated" >&2; exit 1; }
