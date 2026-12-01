@@ -1,0 +1,5 @@
+# Qwen3.8 27B Q8_0 with a 128K context cap.
+# Weights stay the registry blob (ollama create does not copy them).
+# Flash Attention and KV-cache quantization are server env vars, not Modelfile parameters.
+FROM qwen3.8:27b-q8_0
+PARAMETER num_ctx 131072

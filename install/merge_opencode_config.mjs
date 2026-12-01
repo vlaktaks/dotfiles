@@ -74,13 +74,36 @@ for (const p of [...existingPlugins, ...managedPlugins]) {
 if (mergedPlugins.length) out.plugins = mergedPlugins;
 if (out.plugins && Object.prototype.hasOwnProperty.call(out, 'plugin')) delete out.plugin;
 
-// Provider: merge per provider id without deleting others or overwriting existing provider config
-if (managed.provider && typeof managed.provider === 'object' && !Array.isArray(managed.provider)) {
-  out.provider = (out.provider && typeof out.provider === 'object' && !Array.isArray(out.provider)) ? { ...out.provider } : {};
-  for (const [id, cfg] of Object.entries(managed.provider)) {
-    if (!Object.prototype.hasOwnProperty.call(out.provider, id)) out.provider[id] = cfg;
+// provider (deprecated V1) and providers (V2): add missing ids and models, never overwrite.
+function mergeProviderMap(key) {
+  const managedMap = managed[key];
+  if (!managedMap || typeof managedMap !== 'object' || Array.isArray(managedMap)) return;
+  const current = (out[key] && typeof out[key] === 'object' && !Array.isArray(out[key])) ? { ...out[key] } : {};
+  for (const [id, cfg] of Object.entries(managedMap)) {
+    if (!Object.prototype.hasOwnProperty.call(current, id)) {
+      current[id] = cfg;
+      continue;
+    }
+    const existing = current[id];
+    if (!cfg || typeof cfg !== 'object' || !existing || typeof existing !== 'object') continue;
+    const models = cfg.models;
+    if (!models || typeof models !== 'object' || Array.isArray(models)) continue;
+    const existingModels = (existing.models && typeof existing.models === 'object' && !Array.isArray(existing.models))
+      ? { ...existing.models }
+      : {};
+    let added = false;
+    for (const [modelId, modelCfg] of Object.entries(models)) {
+      if (!Object.prototype.hasOwnProperty.call(existingModels, modelId)) {
+        existingModels[modelId] = modelCfg;
+        added = true;
+      }
+    }
+    if (added) current[id] = { ...existing, models: existingModels };
   }
+  out[key] = current;
 }
+mergeProviderMap('provider');
+mergeProviderMap('providers');
 
 // MCP: union servers by name without overwriting existing entries; apply managed timeout defaults only if missing
 if (managed.mcp && typeof managed.mcp === 'object' && !Array.isArray(managed.mcp)) {
