@@ -196,10 +196,23 @@ if [[ -f /etc/systemd/system/ollama.service ]] || [[ -f /usr/lib/systemd/system/
 else
   warnmsg "no ollama systemd unit found"
 fi
-if [[ -f /etc/systemd/system/ollama.service.d/override.conf ]] && grep -q 'OLLAMA_CONTEXT_LENGTH=32768' /etc/systemd/system/ollama.service.d/override.conf 2>/dev/null; then
-  pass "drop-in sets OLLAMA_CONTEXT_LENGTH=32768"
+if [[ -f /etc/systemd/system/ollama.service.d/override.conf ]] \
+  && grep -q 'OLLAMA_CONTEXT_LENGTH=32768' /etc/systemd/system/ollama.service.d/override.conf \
+  && grep -q 'OLLAMA_FLASH_ATTENTION=1' /etc/systemd/system/ollama.service.d/override.conf \
+  && grep -q 'OLLAMA_KV_CACHE_TYPE=q8_0' /etc/systemd/system/ollama.service.d/override.conf \
+  && grep -q 'OLLAMA_NUM_PARALLEL=1' /etc/systemd/system/ollama.service.d/override.conf \
+  && ! grep -q 'OLLAMA_HOST=' /etc/systemd/system/ollama.service.d/override.conf; then
+  pass "drop-in sets 32k default, Flash Attention, Q8_0 KV cache, NUM_PARALLEL=1, no OLLAMA_HOST"
 else
-  warnmsg "drop-in OLLAMA_CONTEXT_LENGTH=32768 not found"
+  warnmsg "ollama drop-in missing required inference settings (see install/ollama/override.conf)"
+fi
+if have_cmd systemctl; then
+  oenv="$(systemctl show ollama -p Environment --no-pager 2>/dev/null || true)"
+  printf '%s' "$oenv" | grep -q 'OLLAMA_FLASH_ATTENTION=1' \
+    && printf '%s' "$oenv" | grep -q 'OLLAMA_KV_CACHE_TYPE=q8_0' \
+    && printf '%s' "$oenv" | grep -q 'OLLAMA_NUM_PARALLEL=1' \
+    && pass "running ollama.service has Flash Attention, Q8_0 KV cache, NUM_PARALLEL=1" \
+    || warnmsg "running ollama.service env does not yet include the Q8_0 inference settings (restart required)"
 fi
 if have_cmd curl && curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
   tags="$(curl -fsS http://127.0.0.1:11434/api/tags 2>/dev/null)"
@@ -210,7 +223,17 @@ if have_cmd curl && curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1; t
   else
     warnmsg "inkling-2-mini:16k num_ctx not 16384 (show: ${show16:0:120})"
   fi
-  printf '%s' "$tags" | grep -q '"qwen3.8:27b"' && pass "model qwen3.8:27b present" || warnmsg "model qwen3.8:27b not pulled (optional)"
+  if printf '%s' "$tags" | grep -q '"qwen3.8:27b-q8_0-128k"'; then
+    showq="$(curl -fsS http://127.0.0.1:11434/api/show -d '{"model":"qwen3.8:27b-q8_0-128k"}' 2>/dev/null || true)"
+    if printf '%s' "$showq" | grep -q 'Q8_0' && printf '%s' "$showq" | grep -q 'num_ctx[[:space:]]*131072'; then
+      pass "tag qwen3.8:27b-q8_0-128k is Q8_0 with num_ctx=131072"
+    else
+      warnmsg "qwen3.8:27b-q8_0-128k present but quantization/num_ctx not verified"
+    fi
+  else
+    warnmsg "qwen3.8:27b-q8_0-128k not pulled (optional, workstation only)"
+  fi
+  printf '%s' "$tags" | grep -q '"qwen3.8:27b"' && warnmsg "leftover qwen3.8:27b tag still installed (not the Q8_0 model)"
 else
   warnmsg "ollama model tags not verifiable (server unreachable)"
 fi

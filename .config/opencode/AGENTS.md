@@ -40,4 +40,5 @@ Rules for the coordinating agent:
 - Never delegate to a subagent for work the primary agent should do itself; no nested subagent delegation is permitted (all six deny `subagent`).
 - If a subagent's configured model is unavailable, pick an explicitly compatible alternative (same capability tier; see the table above for the intent of each slot) or run the agent yourself. Never silently downgrade security, architecture, or review work to an inadequate model. When no safe alternative exists, report the issue instead of fabricating a result.
 - Local Magnitude models (`magnitude/qwen3.5-4b:gguf:q4`, `magnitude/qwen3.6-35b-a3b:gguf:q4`) are good options for tester/researcher-class work when Magnitude is serving; they are not a substitute for the strong models above.
+- On a workstation that has pulled it, `ollama/qwen3.8:27b-q8_0-128k` is the local Qwen3.8 27B Q8_0 model. It is not a subagent default and is not installed on the Raspberry Pi. Do not select the old `ollama/qwen3.8:27b` tag (that tag was Q4_K_M).
 - Read-only agents cannot edit files or run shell commands; do not ask them to.
