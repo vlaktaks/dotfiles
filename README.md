@@ -64,8 +64,10 @@ ln -sfn ~/.dotfiles/.config/lazygit/config.yml ~/.config/lazygit/config.yml
 
 # Hyprland / Omarchy (Flea as default file manager)
 ln -sf ~/.dotfiles/.config/hypr/bindings.lua ~/.config/hypr/bindings.lua
+ln -sf ~/.dotfiles/.config/hypr/looknfeel.lua ~/.config/hypr/looknfeel.lua
 ln -sf ~/.dotfiles/.config/omarchy/shell.json ~/.config/omarchy/shell.json
 ln -sf ~/.dotfiles/.config/mimeapps.list ~/.config/mimeapps.list
+ln -sf ~/.dotfiles/.config/starship.toml ~/.config/starship.toml
 
 # Individual Kitty files (alternative to linking the whole directory)
 # ln -sf ~/.dotfiles/.config/kitty/kitty.conf ~/.config/kitty/kitty.conf
