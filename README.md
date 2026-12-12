@@ -321,6 +321,12 @@ Point this workstation's DNS at the Pi-hole on the Raspberry Pi (deployed from t
 `raspi-config` repo) and back. Only this machine queries it; the firewall on the Pi
 rejects everyone else, and no router/DHCP settings change.
 
+Blocklist sources are not stored here. The canonical catalog is
+[`vlaktaks/raspi-config`](https://github.com/vlaktaks/raspi-config)
+`config/pihole/adlists.tsv` (the five upstream URLs), plus the empty exact
+denylist and allowlist next to it, synced by `scripts/pihole-sync-lists.sh`.
+This repo only switches DNS, runs the guard, and opens the dashboard.
+
 - `pihole-on` — enable filtering: rewires the wired NetworkManager profile to the
   Pi-hole, diverts the Mullvad VPN's `~.` DNS route-domain claim AND points
   Mullvad's own DNS at the Pi (`mullvad dns set custom` — Mullvad's DNS
