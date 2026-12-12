@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Changed
+- **Pi-hole blocklists stay in raspi-config.** This repo does not gain a second copy of the adlists. README now points at `vlaktaks/raspi-config` `config/pihole/adlists.tsv` and `scripts/pihole-sync-lists.sh` as the catalog and sync tool. Client DNS switching, the guard, Mullvad, and the dashboard tunnel are unchanged.
 - Kitty-only liquid glass (`.config/hypr/looknfeel.lua`): blur stays on, 75% opacity applies only to class `kitty`. Leave window opacity on Transparent; Glassy fades every app again.
 - Starship no longer shows the Node version (`.config/starship.toml`, `[nodejs] disabled = true`).
 
