@@ -1,6 +1,6 @@
 
 [Default Applications]
-inode/directory=com.thisisgm.flea.desktop
+inode/directory=folio.desktop
 text/html=brave-origin.desktop
 x-scheme-handler/http=brave-origin.desktop
 x-scheme-handler/https=brave-origin.desktop

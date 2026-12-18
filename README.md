@@ -10,7 +10,7 @@ Personal Omarchy/Arch Linux dotfiles managed for reproducible setup (contents of
 - **Addy Osmani agent skills** (complete upstream `skills/` collection, installed globally for OpenCode)
 - **Email MCP** (on-demand Outlook via Microsoft Graph device-code OAuth, hard confirmation gates, disabled by default)
 
-**Defaults:** [Flea](https://github.com/thisisgm/flea) is configured as the default file manager (Hyprland keybindings, MIME handler for directories, and Omarchy shell dock pin). Nautilus is left installed.
+**Defaults:** [Folio](https://github.com/omacom/folio) is the file manager (Omarchy default). Super+Shift+F and directory MIME types open Folio.
 
 Repository: https://github.com/vlaktaks/dotfiles
 
@@ -62,7 +62,7 @@ ln -sfn ~/.dotfiles/.config/kitty ~/.config/kitty
 ln -sfn ~/.dotfiles/.config/blesh ~/.config/blesh
 ln -sfn ~/.dotfiles/.config/lazygit/config.yml ~/.config/lazygit/config.yml
 
-# Hyprland / Omarchy (Flea as default file manager)
+# Hyprland / Omarchy
 ln -sf ~/.dotfiles/.config/hypr/bindings.lua ~/.config/hypr/bindings.lua
 ln -sf ~/.dotfiles/.config/hypr/looknfeel.lua ~/.config/hypr/looknfeel.lua
 ln -sf ~/.dotfiles/.config/omarchy/shell.json ~/.config/omarchy/shell.json

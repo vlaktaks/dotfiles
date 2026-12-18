@@ -19,10 +19,6 @@
 -- This example replaces the default file manager with Flea.
 -- o.rebind("SUPER + SHIFT + F", "File manager", { launch = "flea" })
 
--- Set Flea as the default file manager (replaces Nautilus).
-o.rebind("SUPER + SHIFT + F", "File manager", { launch = "flea --gui" })
-o.rebind("SUPER + ALT + SHIFT + F", "File manager (cwd)", { launch = "bash -c 'flea --gui \"$(omarchy-cmd-terminal-cwd)\"'" })
-
 -- Disable a default binding without replacing it.
 -- hl.unbind("SUPER + SHIFT + B")
 
