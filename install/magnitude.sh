@@ -134,6 +134,10 @@ cat > "$TMP_MANAGED" <<'JSON'
         "qwen3.6-35b-a3b:gguf:q4": {
           "name": "Magnitude Qwen3.6 35B-A3B (local)",
           "limit": { "context": 32768, "output": 8192 }
+        },
+        "qwen4-35b-a3b:iq2s": {
+          "name": "Magnitude Qwen4 35B-A3B (IQ2_S, local)",
+          "limit": { "context": 524288, "output": 32768 }
         }
       }
     }

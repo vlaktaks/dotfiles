@@ -51,6 +51,13 @@
             "context": 262144,
             "output": 16384
           }
+        },
+        "qwen4-35b-a3b:iq2s": {
+          "name": "Magnitude Qwen4 35B-A3B (IQ2_S, local)",
+          "limit": {
+            "context": 524288,
+            "output": 32768
+          }
         }
       }
     }
@@ -62,16 +69,27 @@
         "baseURL": "http://127.0.0.1:11434/v1"
       },
       "models": {
-        "qwen3.8:27b-q8_0": {
-          "name": "Qwen3.8 27B Q8_0 base (do not select)",
-          "disabled": true
-        },
-        "qwen3.8:27b-q8_0-128k": {
-          "name": "Qwen3.8 27B Q8_0 (local, 128K)",
+        "qwen3.8:27b-q4_K_M-128k": {
+          "name": "Qwen3.8 27B Q4_K_M (local, 128K)",
           "limit": {
             "context": 131072,
             "output": 16384
-          }
+          },
+          "capabilities": {
+            "reasoning": {
+              "supported": true,
+              "toggle": true,
+              "effort": ["low", "medium", "xhigh"]
+            }
+          },
+          "variants": [
+            {
+              "id": "none",
+              "settings": {
+                "reasoningEffort": "none"
+              }
+            }
+          ]
         }
       }
     }
@@ -158,5 +176,5 @@
       "effect": "ask"
     }
   ],
-  "model": "magnitude/qwen3.6-35b-a3b:gguf:q4"
+  "model": "magnitude/qwen4-35b-a3b:iq2s"
 }
