@@ -38,6 +38,14 @@
       "repo": "https://github.com/addyosmani/agent-skills",
       "commit": "39b723ceebf81474d0557c1fecd01eddab585563",
       "localPath": "sources/addyosmani-agent-skills"
+    },
+    "awesome-copilot": {
+      "repo": "https://github.com/github/awesome-copilot",
+      "commit": "ccf3a00b8ff9e1f885aa0b6d6599d04ec11d226b",
+      "skill": "skills/prompt-optimizer",
+      "skillSha256": "5b8269fd64a1ad95367d4f4ceb15214f390e4543211aa958a2c1af06fcfa5108",
+      "localPath": "sources/awesome-copilot",
+      "note": "Pinned upstream prompt-optimizer SKILL.md vendored for drift comparison. The managed OpenCode skill at .config/opencode/skills/prompt-optimizer is an adapted copy: a 'Local execution constraints' section pins the local Magnitude Qwen4 (IQ2_S) loopback model, forbids external AI APIs, and states the skill generates/improves prompts but never executes them."
     }
   }
 }
