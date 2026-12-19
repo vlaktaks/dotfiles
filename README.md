@@ -35,7 +35,8 @@ The installer is **idempotent** and safe to re-run. It:
 5. Links managed OpenCode instructions and skills from this repo into `~/.config/opencode`.
 6. Validates the Linux-Security-Check skill structure and installs/configures Ponytail, OmniRoute, and Graphify integrations, and verifies the Ollama setup (best effort, with clear warnings when manual action is needed).
 7. Installs the **Email MCP** server (`~/.local/bin/email-mcp`), creates the private secrets dir (`~/.config/opencode/secrets`, 0700), and merges the disabled-by-default `email-mcp` MCP server and its read-allow/write-ask permission rules into `opencode.json`.
-8. Verifies key files/links and prints a summary.
+8. Installs pinned **Gitleaks 8.30.1** into `~/.local/bin` from the official GitHub release with SHA-256 verification and activates the tracked Git hooks (`core.hooksPath=install/git-hooks`). An independent GitHub Actions workflow (`.github/workflows/secret-scan.yml`, `contents: read` only) runs the same scanner on pushes and pull requests.
+9. Verifies key files/links and prints a summary.
 
 > **Note:** Some steps may require network access (npm/PyPI/git upstreams) and may take time on first run. The installer avoids unnecessary `sudo` and does not install packages that are already present.
 
@@ -136,6 +137,7 @@ Managed via `./install/install.sh` (idempotent, non-destructive merge of existin
 ### What gets installed
 
 #### OpenCode (managed config/skills)
+- **`opencode` vs `opencode --auto`:** plain `opencode` asks for approval on every permission rule with effect `ask` (for example `email_mcp_draft_new`, `send_draft`, `move_to_folder`, `delete_permanently`) and only runs explicitly allowed or already-approved actions; explicit `deny` rules always block. `opencode --auto` is the interactive CLI flag described by `opencode --help` as "Auto-approve permissions that are not explicitly denied": every `ask` rule is approved without prompting, while `deny` rules still block. Omarchy's agent launcher (`/usr/share/omarchy/bin/omarchy-agent`, used by the desktop/keybinding agent entry) starts `opencode --auto`, and the Omarchy bash alias `c` is `opencode --auto`; this preserves unattended automatic programming. It also means that if you manually enable the `email-mcp` server (disabled by default in `opencode.json`), its write/delete tools are auto-approved under `--auto` and rely only on the server's own hard confirmation gates (`confirm:true` / `PERMANENTLY DELETE`). This repo does not modify Omarchy system files, email permissions, or `--auto` behavior; launch plain `opencode` for prompt-on-ask email work.
 - **Config:** managed merge into `~/.config/opencode/opencode.json` (keeps `update` behavior and existing settings; adds required plugin/provider entries without deleting others).
 - **Global instructions:** `~/.config/opencode/AGENTS.md` symlinked to `.config/opencode/AGENTS.md` in this repo.
 - **Global skills:** each managed skill directory in `.config/opencode/skills/` is symlinked into `~/.config/opencode/skills/<skill-name>/` so OpenCode can discover them in all projects.
@@ -181,11 +183,12 @@ Managed via `./install/install.sh` (idempotent, non-destructive merge of existin
 #### Magnitude
 
 - **Upstream:** https://github.com/magnitudedev/magnitude (Apache-2.0; pinned in `sources/manifests/upstream.json`; reviewed installer vendored at `sources/magnitude/install.sh`)
-- **Installation:** user-level CLI-only install into `~/.magnitude/` (`install/magnitude.sh` runs the vendored, pinned installer; it verifies the publisher signature and SHA-256 itself, needs no sudo, and never overwrites an existing install).
-- **OpenCode provider integration:** adds a non-destructive `provider.magnitude` entry in `~/.config/opencode/opencode.json` (OpenAI-compatible provider via `@ai-sdk/openai-compatible`, base URL `http://127.0.0.1:10100/inference/v1`, local placeholder key). Exposed models: `magnitude/qwen3.5-4b:gguf:q4` and `magnitude/qwen3.6-35b-a3b:gguf:q4` (both 32768 context / 8192 output).
+- **Installation:** user-level CLI-only install into `~/.magnitude/` (`install/magnitude.sh` runs the reviewed, hash-pinned installer script from `sources/magnitude/install.sh`; that installer fetches the **latest stable release** from Magnitude's signed offer and verifies the publisher signature and SHA-256 itself. There is no pinned Magnitude application version. It needs no sudo and never overwrites an existing install).
+- **OpenCode provider integration:** adds a non-destructive `providers.magnitude` V2 entry in `~/.config/opencode/opencode.json` (OpenAI-compatible provider, base URL `http://127.0.0.1:10100/inference/v1`, no hardcoded API key because loopback needs none). Exposed models: `magnitude/qwen3.5-4b:gguf:q4`, `magnitude/qwen3.6-35b-a3b:gguf:q4`, and `magnitude/qwen4-35b-a3b:iq2s` (visible name `Magnitude Qwen4 35B-A3B (IQ2_S, local)`). Qwen4 maps via `modelID` to the full Magnitude ID `hf:ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf` (512K context / 32768 output; the 512K window loaded and filled prompts were verified up to 500,051 tokens, ~95% of the ceiling) and is the OpenCode default after passing the local test suite. Always send a full or loaded model ID: Magnitude can route an unknown ID to whichever model is currently loaded, so verify the response/log model ID when diagnosing fallbacks.
 - **Service:** creates `~/.config/systemd/user/magnitude.service` if missing; not auto-enabled. Opt in with `MAGNITUDE_ENABLE_SERVICE=1 ./install/install.sh`. To survive logout: `sudo loginctl enable-linger $USER`.
-- **Security posture:** loopback-only API by default. LAN access requires an explicit opt-in (`MAGNITUDE_NETWORK_KEY=<hex>` plus `MAGNITUDE_BIND`), binds one address, and requires the key as a Bearer token.
+- **Security posture:** loopback-only API by default. Magnitude's official docs require no API key on `127.0.0.1`; `network.apiKey` is only the key for external network access. Consequently any local process/user that can reach loopback can call the inference API without credentials; localhost binding is the boundary, not authentication. LAN access requires an explicit opt-in (`MAGNITUDE_NETWORK_KEY=<hex>` plus `MAGNITUDE_BIND`), binds one address, and requires the key as a Bearer token; `requireApiKey` remains enabled for network mode. Never put a real key in tracked config. Newly created Magnitude configs default to `autoDownloadUpdates: false` and mode 0600; existing configs are left as-is.
 - **Models are never downloaded by default** (opt in with `MAGNITUDE_PULL_MODEL=<model-id>`); Magnitude loads models on demand and unloads them after idle time.
+- **Secret scanning:** Gitleaks (installed from the official GitHub release with checksum verification) uses `.gitleaks.toml`, which extends the default rules with hardcoded provider API key and Magnitude network key checks. Only documented non-secret local placeholders and public cryptographic verification keys (e.g. `publisher_key` in the vendored installer) are allowlisted. `./install/secret-scan.sh` scans the working tree, staged changes and full Git history with redacted output; the Python fallback (used only if Gitleaks is absent) scans tracked files plus the full Git history including `sources/`. `install/gitleaks.sh` installs pinned Gitleaks 8.30.1 (SHA-256 verified) and activates the tracked hooks in `install/git-hooks/` via `git config core.hooksPath install/git-hooks`; `.github/workflows/secret-scan.yml` runs the same scan in CI on pushes and pull requests with minimal `contents: read` permissions.
 - **OmniRoute note:** Magnitude is reached directly by OpenCode. OmniRoute 3.8.x can attach a custom OpenAI-compatible endpoint, but its gateway refuses non-catalog model IDs at request time (verified), so Magnitude models are not routed through OmniRoute on this setup.
 
 #### Native subagents (architect, developer, reviewer, security, tester, researcher)
@@ -253,8 +256,12 @@ Check whether my microphone is being used or sending information somewhere.
 │   ├── agent-skills.sh          # completeness checks for Addy Osmani skills
 │   ├── ollama.sh                # Ollama install verification + context tag setup
 │   ├── ollama/override.conf     # systemd drop-in (32k default, FA, Q8 KV, parallel 1)
+│   ├── gitleaks.sh              # pinned Gitleaks install (SHA-256) + Git hooks setup
+│   ├── secret-scan.sh           # working tree/staged/history secret scan wrapper
+│   ├── git-hooks/               # tracked pre-commit and pre-push hooks
 │   ├── verify.sh                # post-install verification
 │   └── omniroute.env.example    # example private env file (no secrets)
+├── .github/workflows/secret-scan.yml  # CI secret scan (contents: read)
 ├── sources/
 │   ├── manifests/upstream.json  # upstream repos/commits/versions
 │   ├── ponytail/                # vendored upstream snapshot (pinned)

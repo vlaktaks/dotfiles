@@ -1,0 +1,33 @@
+title = "dotfiles secret scanning"
+
+[extend]
+useDefault = true
+
+# Hardcoded provider API keys in OpenCode/V2 JSON config (e.g. "apiKey": "...").
+# Documented non-secret local placeholders are allowlisted below; env/file refs are excluded.
+[[rules]]
+id = "local-provider-api-key"
+description = "Hardcoded provider API key in tracked config"
+regex = '''(?i)"(?:apiKey|api_key)"\s*:\s*"([^"{][^"]{7,})"'''
+secretGroup = 1
+tags = ["key", "local"]
+
+  [[rules.allowlists]]
+  description = "Documented non-secret local placeholders and shell template placeholders"
+  regexTarget = "secret"
+  regexes = ['''^(?:magnitude-local|sk_omniroute|__OMNI_API_KEY__)$''']
+
+# Magnitude network.access key (64 hex chars typical) if ever pasted into a config file.
+[[rules]]
+id = "magnitude-network-api-key"
+description = "Magnitude network API key"
+regex = '''(?i)"apiKey"\s*:\s*"([0-9a-f]{32,})"'''
+secretGroup = 1
+tags = ["key", "magnitude"]
+
+# Public cryptographic verification keys (e.g. publisher_key in vendored installers)
+# are not secrets and may remain in tracked files.
+[allowlist]
+description = "Public cryptographic verification keys"
+regexTarget = "match"
+regexes = ['''publisher_key=[A-Za-z0-9+/=]{40,}''']

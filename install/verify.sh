@@ -267,17 +267,24 @@ if [[ -f "$HOME/.magnitude/config.json" ]]; then
   else
     pass "Magnitude network access disabled (loopback only)"
   fi
+  if grep -q '"autoDownloadUpdates": true' "$HOME/.magnitude/config.json"; then
+    warnmsg "Magnitude autoDownloadUpdates is true (unattended updates enabled; consider false)"
+  else
+    pass "Magnitude autoDownloadUpdates disabled"
+  fi
 fi
 if have_cmd node && [[ -f "$LIVE_OC/opencode.json" ]]; then
   node -e "
     const j = JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));
-    const m = j.provider && j.provider.magnitude;
-    if (!m || m.npm !== '@ai-sdk/openai-compatible' || !m.models) process.exit(1);
+    const m = (j.providers && j.providers.magnitude) || (j.provider && j.provider.magnitude);
+    if (!m || !m.models) process.exit(1);
+    const q = m.models['qwen4-35b-a3b:iq2s'];
+    if (!q || !String(q.modelID || '').startsWith('hf:ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/')) process.exit(2);
     console.log(Object.keys(m.models).length);
   " "$LIVE_OC/opencode.json" >/tmp/dotfiles-verify-magnitude.txt 2>/dev/null && {
     n="$(cat /tmp/dotfiles-verify-magnitude.txt)"
-    pass "OpenCode provider 'magnitude' present ($n models)"
-  } || warnmsg "OpenCode provider 'magnitude' not found in $LIVE_OC/opencode.json"
+    pass "OpenCode provider 'magnitude' present ($n models, Qwen4 full modelID)"
+  } || warnmsg "OpenCode provider 'magnitude' missing or Qwen4 modelID incomplete in $LIVE_OC/opencode.json"
 fi
 
 # Native subagents (six managed agents, least-privilege permissions)
@@ -431,6 +438,36 @@ fi
 # Secret hygiene (paths only, no content)
 [[ -f "$LIVE_OC/service.json" ]] && pass "local OpenCode service.json present (untracked/local secret-bearing file expected)" || true
 [[ -f "$HOME/.config/omniroute/omniroute.env" ]] && warnmsg "private OmniRoute env file exists (ensure chmod 600, never commit)" || pass "no ~/.config/omniroute/omniroute.env found (credentials not configured yet, expected)"
+
+# Secret scanning setup: Gitleaks binary, config and tracked Git hooks
+GL_BIN="$(command -v gitleaks 2>/dev/null || true)"
+if [[ -z "$GL_BIN" && -x "$HOME/.local/bin/gitleaks" ]]; then
+  GL_BIN="$HOME/.local/bin/gitleaks"
+fi
+if [[ -n "$GL_BIN" ]]; then
+  gl_ver="$("$GL_BIN" version 2>/dev/null | head -n1 || true)"
+  if [[ "$gl_ver" == "8.30.1" ]]; then
+    pass "Gitleaks 8.30.1 available ($GL_BIN)"
+  else
+    warnmsg "Gitleaks version is '$gl_ver' (expected 8.30.1)"
+  fi
+else
+  failmsg "Gitleaks not installed (run install/gitleaks.sh)"
+fi
+[[ -f "$REPO_ROOT/.gitleaks.toml" ]] && pass "Gitleaks config .gitleaks.toml present" || failmsg "Gitleaks config .gitleaks.toml missing"
+if [[ -x "$REPO_ROOT/install/secret-scan.sh" && -x "$REPO_ROOT/install/git-hooks/pre-commit" && -x "$REPO_ROOT/install/git-hooks/pre-push" ]]; then
+  pass "secret scan script and tracked Git hooks are executable"
+else
+  failmsg "secret scan script or tracked Git hooks missing/not executable"
+fi
+if have_cmd git && [[ -d "$REPO_ROOT/.git" ]]; then
+  hooks_path="$(git -C "$REPO_ROOT" config --get core.hooksPath || true)"
+  if [[ "$hooks_path" == "install/git-hooks" ]]; then
+    pass "tracked Git hooks active (core.hooksPath=install/git-hooks)"
+  else
+    failmsg "core.hooksPath is '${hooks_path:-unset}' (expected install/git-hooks; run install/gitleaks.sh)"
+  fi
+fi
 
 # Repo hygiene: no secret-bearing files may be tracked in the dotfiles repository
 if have_cmd git && [[ -d "$REPO_ROOT/.git" ]]; then
