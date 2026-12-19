@@ -120,6 +120,40 @@ for s in ponytail ponytail-review ponytail-audit ponytail-debt ponytail-gain pon
   [[ -f "$LIVE_OC/skills/$s/SKILL.md" ]] && pass "skill discoverable: $s" || failmsg "skill missing: $s"
 done
 
+# Prompt Optimizer (github/awesome-copilot, pinned) + /prompt command
+PO_SRC="$MANAGED_OC/skills/prompt-optimizer"
+PO_DST="$LIVE_OC/skills/prompt-optimizer"
+PO_CMD="$MANAGED_OC/commands/prompt.md"
+PO_CMD_DST="$LIVE_OC/commands/prompt.md"
+PO_UP="$REPO_ROOT/sources/awesome-copilot/skills/prompt-optimizer/SKILL.md"
+if [[ -f "$PO_SRC/SKILL.md" ]] && grep -q '^name: "prompt-optimizer"$' "$PO_SRC/SKILL.md"; then
+  pass "prompt-optimizer skill present with valid frontmatter name"
+else
+  failmsg "prompt-optimizer skill missing or frontmatter name invalid"
+fi
+if [[ -L "$PO_DST" ]] && [[ "$(readlink -f "$PO_DST" || true)" == "$(readlink -f "$PO_SRC")" ]]; then
+  pass "prompt-optimizer discoverable via ~/.config/opencode/skills symlink"
+else
+  failmsg "prompt-optimizer not correctly symlinked into ~/.config/opencode/skills"
+fi
+if [[ -f "$PO_CMD" ]] && grep -q '^model: magnitude/qwen4-35b-a3b:iq2s$' "$PO_CMD"; then
+  pass "/prompt command present, pinned to local Magnitude Qwen4 model"
+else
+  failmsg "/prompt command missing or model pin missing in $PO_CMD"
+fi
+if [[ -L "$PO_CMD_DST" ]] && [[ "$(readlink -f "$PO_CMD_DST" || true)" == "$(readlink -f "$PO_CMD")" ]]; then
+  pass "/prompt command linked into ~/.config/opencode/commands"
+else
+  failmsg "/prompt command not symlinked into ~/.config/opencode/commands"
+fi
+if [[ -f "$PO_UP" ]] && have_cmd python3 && have_cmd sha256sum; then
+  want="$(python3 -c "import json;print(json.load(open('$REPO_ROOT/sources/manifests/upstream.json'))['sources']['awesome-copilot']['skillSha256'])" 2>/dev/null || true)"
+  got="$(sha256sum "$PO_UP" | awk '{print $1}')"
+  [[ -n "$want" && "$got" == "$want" ]] \
+    && pass "pinned upstream prompt-optimizer copy matches manifest sha256" \
+    || failmsg "pinned upstream prompt-optimizer copy hash mismatch or manifest entry missing"
+fi
+
 # Plugin configured (no duplicates for ponytail entry as string/object in simple cases)
 if have_cmd node && [[ -f "$LIVE_OC/opencode.json" ]]; then
   node - "$LIVE_OC/opencode.json" <<'NODE' >/tmp/dotfiles-verify-plugin.txt 2>/dev/null || true

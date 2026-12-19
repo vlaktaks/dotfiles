@@ -8,6 +8,7 @@ Personal Omarchy/Arch Linux dotfiles managed for reproducible setup (contents of
 - **Graphify** (knowledge-graph skill/integration)
 - **Linux-Security-Check** (read-only Linux security, malware, Omarchy plugin, supply-chain, update, and privacy audits)
 - **Addy Osmani agent skills** (complete upstream `skills/` collection, installed globally for OpenCode)
+- **Prompt Optimizer** (`github/awesome-copilot` `prompt-optimizer` skill, pinned commit): global `/prompt` command that turns any task or draft into a finished, ready-to-send prompt. It generates and improves prompts but never executes them, and uses the local Magnitude Qwen4 35B-A3B (IQ2_S) model only — no external AI APIs, keys, or paid services.
 - **Email MCP** (on-demand Outlook via Microsoft Graph device-code OAuth, hard confirmation gates, disabled by default)
 
 **Defaults:** [Folio](https://github.com/omacom/folio) is the file manager (Omarchy default). Super+Shift+F and directory MIME types open Folio.
@@ -32,7 +33,7 @@ The installer is **idempotent** and safe to re-run. It:
 2. Ensures `~/.dotfiles` points to this repository when possible (without breaking an existing different setup).
 3. Creates required directories (`~/.config/opencode`, skills/commands dirs, etc.).
 4. Merges managed OpenCode configuration **non-destructively** (preserves existing providers/models/plugins/permissions/settings where present).
-5. Links managed OpenCode instructions and skills from this repo into `~/.config/opencode`.
+5. Links managed OpenCode instructions, skills and commands (including the global `/prompt` command) from this repo into `~/.config/opencode`.
 6. Validates the Linux-Security-Check skill structure and installs/configures Ponytail, OmniRoute, and Graphify integrations, and verifies the Ollama setup (best effort, with clear warnings when manual action is needed).
 7. Installs the **Email MCP** server (`~/.local/bin/email-mcp`), creates the private secrets dir (`~/.config/opencode/secrets`, 0700), and merges the disabled-by-default `email-mcp` MCP server and its read-allow/write-ask permission rules into `opencode.json`.
 8. Installs pinned **Gitleaks 8.30.1** into `~/.local/bin` from the official GitHub release with SHA-256 verification and activates the tracked Git hooks (`core.hooksPath=install/git-hooks`). An independent GitHub Actions workflow (`.github/workflows/secret-scan.yml`, `contents: read` only) runs the same scanner on pushes and pull requests.
