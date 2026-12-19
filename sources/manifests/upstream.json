@@ -46,6 +46,26 @@
       "skillSha256": "5b8269fd64a1ad95367d4f4ceb15214f390e4543211aa958a2c1af06fcfa5108",
       "localPath": "sources/awesome-copilot",
       "note": "Pinned upstream prompt-optimizer SKILL.md vendored for drift comparison. The managed OpenCode skill at .config/opencode/skills/prompt-optimizer is an adapted copy: a 'Local execution constraints' section pins the local Magnitude Qwen4 (IQ2_S) loopback model, forbids external AI APIs, and states the skill generates/improves prompts but never executes them."
+    },
+    "llama-cpp": {
+      "repo": "https://github.com/ggml-org/llama.cpp",
+      "release": "b13517",
+      "commit": "075e6c75d97b12089026c8cfa78256ae3ba183da",
+      "assets": {
+        "llama-b13517-bin-ubuntu-cuda-13.5-x64.tar.gz": "sha256:8aa6d2de17b99114775652789a0fad7c257f043f620bbb9494b76441b7692411",
+        "cudart-llama-b13517-bin-ubuntu-cuda-13.5-x64.tar.gz": "sha256:6061ad7995cd6db878c0930040df9c8032ec58c29d000acd8ca67fc5c294084e"
+      },
+      "model": {
+        "repo": "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+        "commit": "916bf4e6737f6e99751310a7d4c569f21da516aa",
+        "files": {
+          "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf": "sha256:ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
+          "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf": "sha256:7b7ccaf0d05732d42c6c41add16616086cffdf426c7c55b9460db82429da2827",
+          "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf": "sha256:f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2"
+        }
+      },
+      "localPath": "sources/llama-cpp",
+      "note": "Pinned official ggml-org/llama.cpp b13517 (commit includes PR #35153 for Muse Glimmer 1.5 vision/video; PR #35154 hybrid SWA KV-cache types is open at this pin and not required). Official SHA-256-verified Ubuntu CUDA 13.5 x64 binaries installed user-level; optional backend, loopback-only, not enabled at boot, separate from Magnitude/Ollama."
     }
   }
 }

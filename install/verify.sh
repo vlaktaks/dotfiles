@@ -321,6 +321,79 @@ if have_cmd node && [[ -f "$LIVE_OC/opencode.json" ]]; then
   } || warnmsg "OpenCode provider 'magnitude' missing or Qwen4 modelID incomplete in $LIVE_OC/opencode.json"
 fi
 
+# Optional llama.cpp Muse Glimmer 1.5 30B backend (separate from Magnitude/Ollama)
+LM_WRAPPER="$HOME/.local/bin/llama-muse"
+LM_BASE="$HOME/.local/share/llama.cpp/b13517"
+LM_MODELS="$HOME/.local/share/llama.cpp/models/muse-glimmer-1.5-30b"
+if [[ -x "$LM_WRAPPER" ]]; then
+  pass "optional llama.cpp Muse backend wrapper present: $LM_WRAPPER"
+  LM_OK=1
+  if [[ -x "$LM_BASE/llama-b13517/llama-server" ]] \
+     && [[ -f "$LM_BASE/cudart-llama-b13517-bin-ubuntu-cuda-13.5-x64/libcudart.so.13" ]] \
+     && grep -q '8aa6d2de17b99114775652789a0fad7c257f043f620bbb9494b76441b7692411' "$LM_BASE/.installed-sha256" 2>/dev/null \
+     && grep -q '6061ad7995cd6db878c0930040df9c8032ec58c29d000acd8ca67fc5c294084e' "$LM_BASE/.installed-sha256" 2>/dev/null; then
+    pass "llama.cpp b13517 official binaries and SHA-256 marker present"
+  else
+    failmsg "llama.cpp b13517 install incomplete or SHA-256 marker missing under $LM_BASE"
+    LM_OK=0
+  fi
+  for pair in \
+    "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf:15686273440" \
+    "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf:1883980192"; do
+    f="${pair%%:*}"; want="${pair##*:}"
+    got="$(stat -Lc '%s' "$LM_MODELS/$f" 2>/dev/null || echo missing)"
+    if [[ "$got" == "$want" ]]; then
+      pass "Muse model file present with expected size: $f"
+    else
+      failmsg "Muse model file missing or wrong size: $LM_MODELS/$f (got $got, want $want)"
+      LM_OK=0
+    fi
+  done
+  if [[ -f "$HOME/.config/systemd/user/llama-muse.service" ]]; then
+    pass "llama-muse systemd user unit present"
+    if have_cmd systemctl && systemctl --user is-enabled llama-muse.service >/dev/null 2>&1; then
+      warnmsg "llama-muse.service is enabled at boot (would consume GPU and can block default Qwen4; manual start is safer)"
+    else
+      pass "llama-muse.service not enabled at boot (manual switch)"
+    fi
+  else
+    failmsg "llama-muse systemd user unit missing"
+    LM_OK=0
+  fi
+  if have_cmd node && [[ -f "$LIVE_OC/opencode.json" ]]; then
+    node - "$LIVE_OC/opencode.json" <<'NODE' >/tmp/dotfiles-verify-llamacpp.txt 2>/dev/null || true
+const fs = require('fs');
+const j = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const l = (j.providers && j.providers.llamacpp) || (j.provider && j.provider.llamacpp);
+const d = j.model || '';
+if (!l || !l.models) process.exit(1);
+if (!l.settings || l.settings.baseURL !== 'http://127.0.0.1:10101/v1') process.exit(2);
+const m = l.models['muse-glimmer-1.5-30b'];
+if (!m || !m.limit || m.limit.context !== 65536) process.exit(3);
+console.log(JSON.stringify({ defaultModel: d, models: Object.keys(l.models) }));
+NODE
+    out="$(cat /tmp/dotfiles-verify-llamacpp.txt 2>/dev/null || true)"
+    if node -e "const d=JSON.parse(process.argv[1]); if(!d.models.includes('muse-glimmer-1.5-30b'))process.exit(1);" "$out" 2>/dev/null; then
+      pass "OpenCode provider 'llamacpp' present (muse model, loopback:10101, 64K context)"
+      if node -e "process.exit(JSON.parse(process.argv[1]).defaultModel==='magnitude/qwen4-35b-a3b:iq2s'?0:1)" "$out"; then
+        pass "OpenCode default remains Magnitude Qwen4 (512K)"
+      else
+        warnmsg "OpenCode default model is not magnitude/qwen4-35b-a3b:iq2s: $(node -e "console.log(JSON.parse(process.argv[1]).defaultModel)" "$out" 2>/dev/null)"
+      fi
+    else
+      failmsg "OpenCode provider 'llamacpp' missing or misconfigured in $LIVE_OC/opencode.json"
+      LM_OK=0
+    fi
+  fi
+  if have_cmd curl && curl -fsS --max-time 2 http://127.0.0.1:10101/health >/dev/null 2>&1; then
+    pass "llama.cpp Muse API reachable on loopback:10101"
+  else
+    pass "llama.cpp Muse API not running (expected while Magnitude/Qwen4 is the active backend)"
+  fi
+else
+  warnmsg "optional llama.cpp Muse backend not installed (run LLAMA_MUSE_INSTALL=1 ./install/install.sh)"
+fi
+
 # Native subagents (six managed agents, least-privilege permissions)
 MANAGED_AGENTS="$MANAGED_OC/agents"
 AGENT_NAMES=(architect developer reviewer security tester researcher)

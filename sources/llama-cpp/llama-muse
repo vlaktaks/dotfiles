@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# User-level llama.cpp Muse Glimmer backend with safe GPU switching.
+# Loopback API: http://127.0.0.1:10101/v1 (no ambient network access).
+VERSION="b13517"
+INSTALL_BASE="$HOME/.local/share/llama.cpp/$VERSION"
+BIN_DIR="$INSTALL_BASE/llama-$VERSION"
+CUDART_DIR="$INSTALL_BASE/cudart-llama-$VERSION-bin-ubuntu-cuda-13.5-x64"
+MODEL_DIR="$HOME/.local/share/llama.cpp/models/muse-glimmer-1.5-30b"
+WEIGHTS="$MODEL_DIR/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
+DRAFTER="$MODEL_DIR/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"
+PORT="${LLAMA_MUSE_PORT:-10101}"
+CONTEXT="${LLAMA_MUSE_CONTEXT:-65536}"
+NGL="${LLAMA_MUSE_NGL:-32}"
+THREADS="${LLAMA_MUSE_THREADS:-8}"
+REASONING_EFFORT="${LLAMA_MUSE_REASONING_EFFORT:-low}"
+SERVICE="llama-muse.service"
+BASE_URL="http://127.0.0.1:${PORT}"
+
+_health() {
+  curl -fsS --max-time 2 "$BASE_URL/health" >/dev/null 2>&1
+}
+
+_prepare() {
+  local mag="$HOME/.magnitude/bin/magnitude"
+  [[ -x "$mag" ]] || mag="$(command -v magnitude 2>/dev/null || true)"
+  if [[ -n "$mag" && -x "$mag" ]]; then
+    "$mag" models stop >/dev/null 2>&1 || true
+  fi
+  if command -v nvidia-smi >/dev/null 2>&1; then
+    local used i
+    for i in $(seq 1 30); do
+      used="$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -d ' ' || true)"
+      [[ "$used" =~ ^[0-9]+$ ]] || break
+      (( used < 3000 )) && break
+      sleep 0.5
+    done
+  fi
+}
+
+_serve() {
+  [[ -x "$BIN_DIR/llama-server" ]] || { echo "llama.cpp $VERSION is not installed; run install/llama-muse.sh" >&2; exit 1; }
+  [[ -r "$WEIGHTS" && -r "$DRAFTER" ]] || { echo "Muse GGUF files missing under $MODEL_DIR; run install/llama-muse.sh" >&2; exit 1; }
+  export LD_LIBRARY_PATH="$CUDART_DIR:$BIN_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  exec "$BIN_DIR/llama-server" \
+    -m "$WEIGHTS" \
+    -c "$CONTEXT" \
+    -ngl "$NGL" \
+    -fa on \
+    --host 127.0.0.1 \
+    --port "$PORT" \
+    -t "$THREADS" \
+    --reasoning-effort "$REASONING_EFFORT" \
+    -md "$DRAFTER" \
+    --spec-type draft-dflash \
+    --spec-draft-n-max 15 \
+    -ngld 0
+}
+
+start() {
+  if ! command -v systemctl >/dev/null 2>&1; then
+    echo "systemctl not available; run 'llama-muse _serve' after stopping Magnitude's active model" >&2
+    exit 1
+  fi
+  systemctl --user start "$SERVICE"
+  local i
+  for i in $(seq 1 60); do
+    if _health; then
+      echo "llama-muse ready: $BASE_URL/v1 (context=$CONTEXT, ngl=$NGL, reasoning_effort=$REASONING_EFFORT)"
+      echo "Select llamacpp/muse-glimmer-1.5-30b in OpenCode. Run 'llama-muse stop' before switching back to Qwen4."
+      return 0
+    fi
+    sleep 0.5
+  done
+  echo "llama-muse failed to become ready; inspect: journalctl --user -u $SERVICE" >&2
+  return 1
+}
+
+stop() {
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user stop "$SERVICE" 2>/dev/null || true
+  fi
+  local i
+  for i in $(seq 1 20); do
+    _health || break
+    sleep 0.25
+  done
+  echo "llama-muse stopped; GPU memory is released. Magnitude/Qwen4 reloads on its next request."
+}
+
+status() {
+  if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet "$SERVICE"; then
+    echo "service: active"
+  else
+    echo "service: inactive"
+  fi
+  if _health; then
+    echo "api: ready $BASE_URL/v1 (context=$CONTEXT, ngl=$NGL)"
+  else
+    echo "api: unavailable on $BASE_URL"
+  fi
+  if command -v nvidia-smi >/dev/null 2>&1; then
+    nvidia-smi --query-gpu=memory.used,memory.free,utilization.gpu --format=csv,noheader 2>/dev/null || true
+  fi
+  local mag="$HOME/.magnitude/bin/magnitude"
+  if [[ -x "$mag" ]]; then
+    "$mag" status 2>/dev/null | grep -E 'Active model|Address' || true
+  fi
+}
+
+case "${1:-}" in
+  _prepare) _prepare ;;
+  _serve) _serve ;;
+  start) start ;;
+  stop) stop ;;
+  restart) stop; start ;;
+  status) status ;;
+  *)
+    echo "Usage: llama-muse {start|stop|restart|status}" >&2
+    exit 2
+    ;;
+esac
