@@ -29,13 +29,48 @@
           "name": "gemini-3-flash"
         }
       }
+    }
+  },
+  "providers": {
+    "ollama": {
+      "name": "Ollama (local)",
+      "settings": {
+        "baseURL": "http://127.0.0.1:11434/v1"
+      },
+      "models": {
+        "qwen3.8:27b-q4_K_M-128k": {
+          "name": "Qwen3.8 27B Q4_K_M (local, 128K)",
+          "limit": {
+            "context": 131072,
+            "output": 16384
+          },
+          "capabilities": {
+            "reasoning": {
+              "supported": true,
+              "toggle": true,
+              "effort": [
+                "low",
+                "medium",
+                "xhigh"
+              ]
+            }
+          },
+          "variants": [
+            {
+              "id": "none",
+              "settings": {
+                "reasoningEffort": "none"
+              }
+            }
+          ]
+        }
+      }
     },
     "magnitude": {
-      "npm": "@ai-sdk/openai-compatible",
       "name": "Magnitude",
-      "options": {
-        "baseURL": "http://127.0.0.1:10100/inference/v1",
-        "apiKey": "magnitude-local"
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:10100/inference/v1"
       },
       "models": {
         "qwen3.5-4b:gguf:q4": {
@@ -57,39 +92,8 @@
           "limit": {
             "context": 524288,
             "output": 32768
-          }
-        }
-      }
-    }
-  },
-  "providers": {
-    "ollama": {
-      "name": "Ollama (local)",
-      "settings": {
-        "baseURL": "http://127.0.0.1:11434/v1"
-      },
-      "models": {
-        "qwen3.8:27b-q4_K_M-128k": {
-          "name": "Qwen3.8 27B Q4_K_M (local, 128K)",
-          "limit": {
-            "context": 131072,
-            "output": 16384
           },
-          "capabilities": {
-            "reasoning": {
-              "supported": true,
-              "toggle": true,
-              "effort": ["low", "medium", "xhigh"]
-            }
-          },
-          "variants": [
-            {
-              "id": "none",
-              "settings": {
-                "reasoningEffort": "none"
-              }
-            }
-          ]
+          "modelID": "hf:ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf"
         }
       }
     }
@@ -110,6 +114,7 @@
       },
       "email-mcp": {
         "type": "local",
+        "disabled": true,
         "command": [
           "/home/jp/.local/bin/email-mcp"
         ],

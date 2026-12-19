@@ -5,10 +5,12 @@ REPO_ROOT="${1:?repo root required}"
 source "$(dirname "$0")/lib.sh"
 
 # Magnitude: user-level CLI install (no sudo), loopback-only by default.
-# The vendored installer verifies the release publisher signature and SHA-256.
-# Never pipe a remote script: we run the pinned, reviewed copy from this repo.
+# The reviewed vendored installer is pinned (installer script hash in
+# sources/manifests/upstream.json), but it fetches the latest stable release
+# from Magnitude's signed offer and verifies publisher signature + SHA-256.
+# There is no pinned Magnitude application version.
+# Never pipe a remote script: we run the reviewed copy from this repo.
 
-MAG_VERSION_PIN="0.3.7"
 MAG_BIN_DIR="$HOME/.magnitude/bin"
 MAG_CMD="${MAGNITUDE_CMD:-$MAG_BIN_DIR/magnitude}"
 MAG_PORT="${MAGNITUDE_PORT:-10100}"
@@ -24,7 +26,7 @@ have_cmd "$MAG_CMD" || { MAG_CMD="magnitude"; have_cmd magnitude || MAG_CMD=""; 
 if [[ -n "$MAG_CMD" ]] && "$MAG_CMD" --version >/dev/null 2>&1; then
   ok "Magnitude CLI available ($("$MAG_CMD" --version 2>/dev/null | head -n1))"
 else
-  log "Installing Magnitude CLI ${MAG_VERSION_PIN} (user-level, no sudo)"
+  log "Installing Magnitude CLI (latest cryptographically verified release; user-level, no sudo)"
   if sh "$REPO_ROOT/sources/magnitude/install.sh" >/tmp/dotfiles-magnitude-install.log 2>&1; then
     ok "Installed Magnitude CLI (see /tmp/dotfiles-magnitude-install.log)"
   else
@@ -37,7 +39,8 @@ fi
 MAG_CONF="$HOME/.magnitude/config.json"
 if [[ ! -f "$MAG_CONF" ]]; then
   mkdir -p "$HOME/.magnitude"
-  printf '{\n  "autoDownloadUpdates": true\n}\n' > "$MAG_CONF"
+  printf '{\n  "autoDownloadUpdates": false\n}\n' > "$MAG_CONF"
+  chmod 600 "$MAG_CONF"
   ok "Created default Magnitude config: $MAG_CONF"
 else
   ok "Magnitude config exists: $MAG_CONF (left as-is)"
@@ -52,7 +55,8 @@ const [,, conf, bind] = process.argv;
 const key = process.env.MAGNITUDE_NETWORK_KEY;
 const d = JSON.parse(fs.readFileSync(conf, 'utf8'));
 d.network = { enabled: true, bind, apiKey: key, requireApiKey: true };
-fs.writeFileSync(conf, JSON.stringify(d, null, 2) + '\n');
+fs.writeFileSync(conf, JSON.stringify(d, null, 2) + '\n', { mode: 0o600 });
+fs.chmodSync(conf, 0o600);
 NODE
     ok "Enabled Magnitude network access bound to $MAG_BIND (API key required)"
   else
@@ -111,20 +115,20 @@ else
   ok "No model pulled (opt-in with MAGNITUDE_PULL_MODEL=<model-id>)"
 fi
 
-# Non-destructive OpenCode provider integration (add provider.magnitude only if missing)
+# Non-destructive OpenCode V2 provider integration (add providers.magnitude only if missing)
+# Loopback needs no API key; never write a hardcoded key into tracked config.
 LIVE_OC="$HOME/.config/opencode/opencode.json"
 TMP_MANAGED="$(mktemp)"
 MAG_BASE_URL="${MAGNITUDE_BASE_URL:-http://127.0.0.1:${MAG_PORT}}"
 cat > "$TMP_MANAGED" <<'JSON'
 {
   "$schema": "https://opencode.ai/config.json",
-  "provider": {
+  "providers": {
     "magnitude": {
-      "npm": "@ai-sdk/openai-compatible",
       "name": "Magnitude",
-      "options": {
-        "baseURL": "__MAG_BASE_URL__/inference/v1",
-        "apiKey": "magnitude-local"
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "__MAG_BASE_URL__/inference/v1"
       },
       "models": {
         "qwen3.5-4b:gguf:q4": {
@@ -137,6 +141,7 @@ cat > "$TMP_MANAGED" <<'JSON'
         },
         "qwen4-35b-a3b:iq2s": {
           "name": "Magnitude Qwen4 35B-A3B (IQ2_S, local)",
+          "modelID": "hf:ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf",
           "limit": { "context": 524288, "output": 32768 }
         }
       }
@@ -149,11 +154,11 @@ if have_cmd node; then
 import fs from 'node:fs';
 const [,, p, baseURL] = process.argv;
 const d = JSON.parse(fs.readFileSync(p, 'utf8'));
-d.provider.magnitude.options.baseURL = baseURL.replace(/\/$/, '') + '/inference/v1';
+d.providers.magnitude.settings.baseURL = baseURL.replace(/\/$/, '') + '/inference/v1';
 fs.writeFileSync(p, JSON.stringify(d, null, 2) + '\n');
 NODE
   node "$REPO_ROOT/install/merge_opencode_config.mjs" "$LIVE_OC" "$TMP_MANAGED" >/dev/null
-  ok "Ensured OpenCode provider 'magnitude' exists (non-destructive; loopback, key is a local placeholder)"
+  ok "Ensured OpenCode provider 'magnitude' exists (non-destructive; loopback, no hardcoded key)"
 else
   warn "node not available; skipped Magnitude provider merge into $LIVE_OC"
 fi

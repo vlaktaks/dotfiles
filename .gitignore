@@ -20,6 +20,8 @@ src/
 *.pem
 *secret*
 *credentials*
+!install/secret-scan.sh
+!.github/workflows/secret-scan.yml
 .opencode/service.json
 .config/opencode/service.json
 .config/opencode/secrets/
