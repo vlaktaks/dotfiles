@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Serialise explicit switches. Each service independently holds the GPU lock."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import time
+import urllib.request as http
+
+home = Path.home()
+runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+ctl = ["systemctl", "--user"]
+
+
+def state(unit):
+    return sp.check_output(ctl + ["show", "-p", "ActiveState", "--value", unit], text=True).strip()
+
+
+def status():
+    key = (home / ".local/share/strata/nano.key").read_text().strip()
+    req = http.Request("http://127.0.0.1:8081/v1/status", headers={"Authorization": "Bearer " + key})
+    with http.urlopen(req, timeout=3) as response:
+        return json.load(response)
+
+
+def switch(target):
+    other = "magnitude" if target == "strata-nano" else "strata-nano"
+    if target == "strata-nano" and state(target) != "active":
+        if sp.check_output(["ss", "-Hltn", "sport = :8081"]):
+            sys.exit("Port 8081 is in use.")
+    if state(other) not in ("inactive", "failed"):
+        if state(other) != "active":
+            sys.exit("Service transitioning; retry later.")
+        port = "10100" if other == "magnitude" else "8081"
+        if other == "magnitude":
+            info = sp.check_output([home / ".magnitude/bin/magnitude", "status"], text=True)
+            if "Active model    None" not in info:
+                sys.exit("Wait for Magnitude idle unload before switching.")
+        elif status()["activity"]["in_flight"] != 0:
+            sys.exit("Strata is busy.")
+        sockets = sp.check_output(["ss", "-Htn", "state", "established", "sport = :" + port], text=True)
+        if any(line.split()[:2] != ["0", "0"] for line in sockets.splitlines()):
+            sys.exit("Pending network data; retry after requests finish.")
+        sp.run(ctl + ["stop", other], check=True)
+    if state(target) != "active":
+        if target == "strata-nano":
+            mem = int(Path("/proc/meminfo").read_text().split("MemAvailable:")[1].split()[0])
+            gpu = int(sp.check_output(["nvidia-smi", "-i", "0", "--query-gpu=memory.free", "--format=csv,noheader,nounits"]))
+            if mem < 40 * 1024**2 or gpu < 9400:
+                sys.exit("Insufficient headroom. Run local-model qwen to restore Magnitude.")
+        sp.run(ctl + ["start", target], check=True)
+    if target == "strata-nano":
+        for _ in range(120):
+            if state(target) != "active":
+                break
+            try:
+                data = status()
+                if data["loaded"] and data["context"]["max_positions"] == 131072:
+                    return
+            except OSError:
+                pass
+            time.sleep(1)
+        sys.exit("Strata did not become ready. Check the service log.")
+    for _ in range(30):
+        try:
+            with http.urlopen("http://127.0.0.1:10100/inference/v1/models", timeout=2) as response:
+                if any("Qwen4-35B-A3B-GSQ-RCO-IQ2_S" in m["id"] for m in json.load(response)["data"]):
+                    return
+        except OSError:
+            pass
+        time.sleep(1)
+    sys.exit("Qwen4 not available on Magnitude.")
+
+
+if sys.argv[1:] not in (["qwen"], ["mistral"]):
+    sys.exit("Usage: local-model qwen|mistral")
+with (runtime / "local-model-switch.lock").open("a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    switch("magnitude" if sys.argv[1] == "qwen" else "strata-nano")
