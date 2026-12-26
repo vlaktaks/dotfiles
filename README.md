@@ -133,6 +133,9 @@ This repository includes a coordinated, restrained motion-effects setup for Kitt
 
 ## OpenCode integration (native/global)
 
+Optional: [Strata Mistral 5 Nano alongside Magnitude Qwen4](install/strata/README.md)
+includes installation, explicit model switching, benchmarks and rollback.
+
 Managed via `./install/install.sh` (idempotent, non-destructive merge of existing OpenCode configuration).
 
 ### What gets installed

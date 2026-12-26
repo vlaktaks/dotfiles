@@ -1,0 +1,12 @@
+[Unit]
+Description=Strata Mistral 5 Nano (local, on demand)
+After=magnitude.service
+
+[Service]
+UMask=0077
+NoNewPrivileges=yes
+MemoryMax=43G
+MemorySwapMax=0
+KillMode=mixed
+TimeoutStopSec=320
+ExecStart=/usr/bin/flock -n -E 75 -F %t/local-inference.lock %h/.local/share/strata/v0.2.44/control/bin/strata serve --profile %h/.local/share/strata/nano.json --offline --host 127.0.0.1 --port 8081 --shutdown-timeout 300
