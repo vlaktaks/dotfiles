@@ -20,6 +20,34 @@ else
   warn "Managed opencode.json not found at $MANAGED_OC/opencode.json"
 fi
 
+# Default local model policy: Mistral 5 Nano when the Strata provider is configured
+# (opt-in strata setup), Magnitude Qwen4 as the safe fallback otherwise. Only the two
+# managed local default ids are adjusted; unrelated explicit model choices are kept.
+# Service startup is unchanged: Magnitude stays enabled on login, Strata stays on
+# demand, and the local-inference-switch plugin loads the right engine on first use.
+if have_cmd node && [[ -f "$LIVE_OC/opencode.json" ]]; then
+  node - "$LIVE_OC/opencode.json" <<'NODE'
+import fs from 'node:fs';
+const file = process.argv[2];
+const MISTRAL = 'strata/mistral-5-nano-95b-iq2-xxs';
+const QWEN4 = 'magnitude/qwen4-35b-a3b:iq2s';
+const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+const hasStrata = !!(cfg.providers?.strata || cfg.provider?.strata);
+const wanted = hasStrata ? MISTRAL : QWEN4;
+const cur = cfg.model;
+if (cur === undefined || cur === MISTRAL || cur === QWEN4) {
+  if (cur !== wanted) {
+    cfg.model = wanted;
+    fs.writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n');
+    console.log(`default model set to ${wanted}`);
+  }
+} else {
+  console.log(`model choice preserved: ${cur}`);
+}
+NODE
+  ok "Local default model policy applied (Strata present ? Mistral : Magnitude Qwen4 fallback)"
+fi
+
 # Link global AGENTS.md (managed)
 if [[ -f "$MANAGED_OC/AGENTS.md" ]]; then
   dst="$LIVE_OC/AGENTS.md"

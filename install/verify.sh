@@ -321,6 +321,23 @@ if have_cmd node && [[ -f "$LIVE_OC/opencode.json" ]]; then
   } || warnmsg "OpenCode provider 'magnitude' missing or Qwen4 modelID incomplete in $LIVE_OC/opencode.json"
 fi
 
+# Default local model policy: Mistral when the Strata provider is configured, else Magnitude Qwen4
+if have_cmd node && [[ -f "$LIVE_OC/opencode.json" ]]; then
+  node - "$LIVE_OC/opencode.json" <<'NODE' >/tmp/dotfiles-verify-default-model.txt 2>/dev/null || true
+import fs from 'node:fs';
+const j = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const hasStrata = !!(j.providers?.strata || j.provider?.strata);
+const wanted = hasStrata ? 'strata/mistral-5-nano-95b-iq2-xxs' : 'magnitude/qwen4-35b-a3b:iq2s';
+console.log(j.model === wanted ? 'ok' : `model=${j.model} wanted=${wanted}`);
+NODE
+  out="$(cat /tmp/dotfiles-verify-default-model.txt 2>/dev/null || true)"
+  if [[ "$out" == "ok" ]]; then
+    pass "OpenCode default model matches policy (Strata present ? Mistral : Magnitude Qwen4)"
+  else
+    warnmsg "OpenCode default model policy mismatch: ${out:-unreadable}"
+  fi
+fi
+
 # Native subagents (six managed agents, least-privilege permissions)
 MANAGED_AGENTS="$MANAGED_OC/agents"
 AGENT_NAMES=(architect developer reviewer security tester researcher)

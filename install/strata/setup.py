@@ -61,8 +61,8 @@ if oc.is_symlink() or "ExecStart=%h/.magnitude/bin/magnitude serve\n" not in (un
     raise SystemExit("Expected regular OpenCode config and managed Magnitude service.")
 original = oc.read_bytes()
 config = json.loads(original)
-if config.get("model") != "magnitude/qwen4-35b-a3b:iq2s":
-    raise SystemExit("Expected Qwen4 as default.")
+if config.get("model") not in ("magnitude/qwen4-35b-a3b:iq2s", "strata/" + mid):
+    raise SystemExit("Expected Qwen4 or Mistral as the current default.")
 provider = {"name": "Strata (local)", "package": "@opencode/ai/providers/openai-compatible",
             "settings": {"baseURL": "http://127.0.0.1:8081/v1", "apiKey": "{file:~/.local/share/strata/nano.key}"},
             "models": {mid: {"name": "Mistral 5 Nano 95B (IQ2_XXS, 128K)", "limit": {"context": 131072, "output": 16384}, "modelID": mid}}}
@@ -115,6 +115,7 @@ if oc.read_bytes() != original:
     raise SystemExit("OpenCode configuration changed; retry.")
 if "strata" not in json.loads(original)["providers"]:
     create(root / "opencode.before-strata.json", original)
+    config["model"] = "strata/" + mid  # Mistral 5 Nano becomes the default on setup
     with tempfile.NamedTemporaryFile(dir=oc.parent, delete=False) as tmp:
         tmp.write((json.dumps(config, indent=2) + "\n").encode())
     os.replace(tmp.name, oc)
