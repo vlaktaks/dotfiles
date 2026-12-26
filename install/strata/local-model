@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serialise explicit switches. Each service independently holds the GPU lock."""
+"""Serialize manual and OpenCode switches. Both services also hold the GPU lock."""
 import fcntl
 import json
 import os
@@ -25,7 +25,17 @@ def status():
         return json.load(response)
 
 
-def switch(target):
+def check_memory():
+    mem = int(Path("/proc/meminfo").read_text().split("MemAvailable:")[1].split()[0]) // 1024
+    gpu = int(sp.check_output(["nvidia-smi", "-i", "0", "--query-gpu=memory.free", "--format=csv,noheader,nounits"]))
+    if mem < 40960 or gpu < 8200:
+        raise RuntimeError(
+            f"Available RAM {mem} MiB; required 40960 MiB; short {max(0, 40960-mem)} MiB. "
+            f"Free VRAM {gpu} MiB; required 8200 MiB; short {max(0, 8200-gpu)} MiB."
+        )
+
+
+def switch(target, automatic=False):
     other = "magnitude" if target == "strata-nano" else "strata-nano"
     if target == "strata-nano" and state(target) != "active":
         if sp.check_output(["ss", "-Hltn", "sport = :8081"]):
@@ -35,21 +45,37 @@ def switch(target):
             sys.exit("Service transitioning; retry later.")
         port = "10100" if other == "magnitude" else "8081"
         if other == "magnitude":
-            info = sp.check_output([home / ".magnitude/bin/magnitude", "status"], text=True)
-            if "Active model    None" not in info:
-                sys.exit("Wait for Magnitude idle unload before switching.")
+            deadline = time.monotonic() + (150 if automatic else 0)
+            while True:
+                info = sp.check_output([home / ".magnitude/bin/magnitude", "status"], text=True)
+                if "Active model    None" in info:
+                    break
+                if time.monotonic() >= deadline:
+                    sys.exit("Wait for Magnitude idle unload before switching.")
+                time.sleep(2)
         elif status()["activity"]["in_flight"] != 0:
             sys.exit("Strata is busy.")
         sockets = sp.check_output(["ss", "-Htn", "state", "established", "sport = :" + port], text=True)
         if any(line.split()[:2] != ["0", "0"] for line in sockets.splitlines()):
             sys.exit("Pending network data; retry after requests finish.")
-        sp.run(ctl + ["stop", other], check=True)
+        if target == "strata-nano":
+            check_memory()
+        try:
+            sp.run(ctl + ["stop", other], check=True)
+            start(target)
+        except (Exception, KeyboardInterrupt) as failure:
+            print(f"Switch failed: {failure}. Restoring {other}.", file=sys.stderr)
+            sp.run(ctl + ["stop", target], check=True)
+            start(other)
+            sys.exit(f"Restored {other}.")
+    else:
+        start(target)
+
+
+def start(target):
     if state(target) != "active":
         if target == "strata-nano":
-            mem = int(Path("/proc/meminfo").read_text().split("MemAvailable:")[1].split()[0])
-            gpu = int(sp.check_output(["nvidia-smi", "-i", "0", "--query-gpu=memory.free", "--format=csv,noheader,nounits"]))
-            if mem < 40 * 1024**2 or gpu < 9400:
-                sys.exit("Insufficient headroom. Run local-model qwen to restore Magnitude.")
+            check_memory()
         sp.run(ctl + ["start", target], check=True)
     if target == "strata-nano":
         for _ in range(120):
@@ -62,7 +88,7 @@ def switch(target):
             except OSError:
                 pass
             time.sleep(1)
-        sys.exit("Strata did not become ready. Check the service log.")
+        raise RuntimeError("Strata did not become ready. Check the service log.")
     for _ in range(30):
         try:
             with http.urlopen("http://127.0.0.1:10100/inference/v1/models", timeout=2) as response:
@@ -71,11 +97,17 @@ def switch(target):
         except OSError:
             pass
         time.sleep(1)
-    sys.exit("Qwen4 not available on Magnitude.")
+    raise RuntimeError("Qwen4 not available on Magnitude.")
 
 
-if sys.argv[1:] not in (["qwen"], ["mistral"]):
-    sys.exit("Usage: local-model qwen|mistral")
-with (runtime / "local-model-switch.lock").open("a") as lock:
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    switch("magnitude" if sys.argv[1] == "qwen" else "strata-nano")
+if __name__ == "__main__":
+    if sys.argv[1:2] not in (["qwen"], ["mistral"]) or sys.argv[2:] not in ([], ["--auto"]):
+        sys.exit("Usage: local-model qwen|mistral [--auto]")
+    with (runtime / "local-model-switch.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX if "--auto" in sys.argv else fcntl.LOCK_EX | fcntl.LOCK_NB)
+            switch("magnitude" if sys.argv[1] == "qwen" else "strata-nano", "--auto" in sys.argv)
+        except BlockingIOError:
+            sys.exit("Another model switch is running.")
+        except (RuntimeError, OSError, sp.SubprocessError) as error:
+            sys.exit(str(error))

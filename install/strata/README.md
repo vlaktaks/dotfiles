@@ -14,17 +14,22 @@ for Magnitude to unload (`~/.magnitude/bin/magnitude status`):
 
 ```bash
 python3 install/strata/setup.py
-local-model mistral
 opencode models | grep -E 'strata/|magnitude/qwen4'
 ```
 
-Select `strata/mistral-5-nano-95b-iq2-xxs` in `/models`. To switch back,
-finish your local sessions, run `local-model qwen` and select
-`magnitude/qwen4-35b-a3b:iq2s` (524288 tokens). Selection alone does not
-start a server. The default stays Qwen4. Magnitude remains enabled on login;
+Select `strata/mistral-5-nano-95b-iq2-xxs` in `/models` and send a message.
+Select `magnitude/qwen4-35b-a3b:iq2s` (524288 tokens) to switch back.
+The global OpenCode V2 plugin runs `local-model` before a POST to either
+local chat completions endpoint. No prompts, keys, model strings or user
+arguments are passed to the helper. Reload plugins if the session predates setup.
+The hook waits up to 150 seconds for Magnitude idle unload; set its
+`modelIdleTimeoutMinutes` to 2 for this workflow. A busy Strata request
+blocks switching. Finish other local sessions before switching.
+Manual alternatives: `local-model mistral` or `local-model qwen`.
+The default stays Qwen4. Magnitude remains enabled on login;
 Strata is on demand only. No OmniRoute credentials are involved.
 
-The switch command serializes switches, refuses busy endpoints and waits for
+The switch command serializes switches, refuses busy endpoints and checks
 Magnitude's automatic unload. Idle keep-alive sockets with empty queues are allowed.
 Both units take the same nonblocking runtime lock before starting their
 server. Use the command exclusively: direct engine launches bypass the lock.
@@ -33,7 +38,7 @@ endpoint. Strata has a 300-second graceful drain. The first switch stops the
 old Magnitude process so its next start uses the new lock. The drop-in
 assumes the standard `magnitude serve` command. Inspect custom overrides first.
 
-Check `systemctl --user status strata-nano`, `ss -ltn 'sport = :8081'`
+After starting Mistral check `systemctl --user status strata-nano`, `ss -ltn 'sport = :8081'`
 and `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/v1/models`
 (expect 401). For a functional check run
 `opencode run -m strata/mistral-5-nano-95b-iq2-xxs 'Reply only with READY'`.
@@ -59,6 +64,26 @@ and the OpenCode backup private. No remote images or server-side MCP.
 Text-only, no DMTP-5 or projector downloads. No auto-update.
 
 ## Measurements and limits
+
+The original measurements below used automatic VRAM sizing. The updated
+128K profile uses NCX `--vram-gib 8`, which reduces GPU expert cache
+capacity to leave desktop headroom. It is a planner budget, not a driver
+allocation limit. With Brave, Hyprland and Quickshell running, temporary
+CUDA allocations simulated competing workloads. The same 117986-token
+marker test passed at each starting free-memory level:
+
+| Free MiB before | Minimum free MiB | Prefill t/s | Decode t/s | GPU expert slots |
+|---:|---:|---:|---:|---:|
+|9309|2312|2357.9|71.6|1064|
+|8710|2299|2135.1|65.1|704|
+|8193|2205|1926.9|60.7|402|
+
+The 8200 MiB admission threshold rounds up the lowest verified start.
+Lower values are unqualified. Memory is checked before stopping idle
+Magnitude and again before launching Strata. A failure after stopping
+the previous unit triggers a restart and readiness check of that unit.
+The original request may need a retry. If recovery also fails, check
+the unit logs. Run `python3 install/strata/test_switch.py` for offline checks.
 
 2026-12-26, temperature 0, streaming. Warm `Reply only with READY`:
 138.9 generated tokens/s without drafting vs 133.5 with drafting at 8K.
@@ -87,7 +112,7 @@ windows at 20% memory PSI or 32 MiB/s aggregate swap; during generation
 3 s at 10% or 16 MiB/s. Require two consecutive disjoint breaches.
 The temporary benchmark monitor is not installed. Production uses the service
 limits (43 GiB cgroup memory, no cgroup swap) and preflight checks (40 GiB
-available RAM and 9400 MiB free VRAM). No kernel settings are changed.
+available RAM and 8200 MiB free VRAM). No kernel settings are changed.
 
 ## Temporary Cargo and makepkg builds
 
@@ -108,7 +133,12 @@ before cleanup. Never remove the OpenCode session directory wholesale.
 
 ## Rollback
 
-After requests finish, run `local-model qwen`. Remove only the `strata`
+After requests finish, run `local-model qwen`. Move
+`~/.config/opencode/plugins/local-inference-switch` to a private backup
+outside the plugin directory and reload OpenCode. For upgrade rollback,
+restore `nano.json.before-auto` and `local-model.before-auto` from
+`~/.local/share/strata` to the profile and helper paths respectively.
+For complete removal, remove only the `strata`
 entry from `providers` in `~/.config/opencode/opencode.json`; compare with
 `~/.local/share/strata/opencode.before-strata.json` privately. Move the
 installed `~/.config/systemd/user/{strata-nano.service,magnitude.service.d/lock.conf}`
