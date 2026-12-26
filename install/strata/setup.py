@@ -37,10 +37,19 @@ def fetch(path, url, digest):
     verify(path, digest)
 
 
-def create(path, data, mode=0o600):
+def create(path, data, mode=0o600, previous=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        if path.is_symlink() or path.stat().st_mode & 0o077 or path.read_bytes() != data:
+        if path.is_symlink() or path.stat().st_mode & 0o077:
+            raise SystemExit(f"Unsafe permissions: {path}")
+        old = path.read_bytes()
+        if previous is not None and old == previous and old != data:
+            create(root / (path.name + ".before-auto"), old, mode)
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+                tmp.write(data)
+                os.fchmod(tmp.fileno(), mode)
+            os.replace(tmp.name, path)
+        elif old != data:
             raise SystemExit(f"Existing file differs: {path}")
         return
     with path.open("xb") as out:
@@ -91,10 +100,17 @@ path = str(root / "models" / model)
 profile = dict(arch="nemochonk", model=path, model_name=mid, ctx=131072, mtp=False,
                tokenizer=str(root / "models/tokenizer"), exe=str(root / "v0.2.44/cuda13/strata-nemochonk"),
                args=["--model", path, "--ctx", "131072"], api_key=key.read_text())
-create(root / "nano.json", json.dumps(profile).encode())
+old_profile = json.dumps(profile).encode()
+profile["user_args"] = ["--vram-gib", "8"]
+create(root / "nano.json", json.dumps(profile).encode(), previous=old_profile)
 create(units / "strata-nano.service", (here / "strata-nano.service").read_bytes())
 create(units / "magnitude.service.d/lock.conf", (here / "lock.conf").read_bytes())
-create(home / ".local/bin/local-model", (here / "local-model").read_bytes(), 0o700)
+helper = home / ".local/bin/local-model"
+old = helper.read_bytes() if helper.is_file() else b""
+if hashlib.sha256(old).hexdigest() != "7fde2518693242f045ceb8c33ef5e40f7141ec4ff7ff40b570f08e5ce518710f":
+    old = None
+create(helper, (here / "local-model").read_bytes(), 0o700, previous=old)
+create(oc.parent / "plugins/local-inference-switch/index.ts", (here / "index.ts").read_bytes())
 if oc.read_bytes() != original:
     raise SystemExit("OpenCode configuration changed; retry.")
 if "strata" not in json.loads(original)["providers"]:
