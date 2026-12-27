@@ -81,6 +81,7 @@ three recovery codes at 2%, 50% and 98%, then reverse the requested order:
 |---|---:|---:|---:|---:|---:|---:|
 |128K / 8|129205|2138|79.8|60.64|1.36|2092|
 |256K / 8|259636|1646–1728|74.5–77.3|150.64–158.05|1.81–1.90|825|
+|256K / 8 installed service|259636|1713.8|79.1|151.84|1.77|749|
 |256K / 7|259636|970|67.5|267.91|2.47|1949|
 
 All completed pairs retrieved every code. The 256K repeats reused 258048
