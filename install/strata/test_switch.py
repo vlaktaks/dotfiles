@@ -11,16 +11,16 @@ env = switch.__globals__
 class SwitchTests(unittest.TestCase):
     def test_memory(self):
         with patch.object(Path, "read_text", return_value="MemAvailable: 53477376 kB"), \
-             patch("subprocess.check_output", side_effect=[b"9310", b"8200", b"8199"]):
+             patch("subprocess.check_output", side_effect=[b"10000", b"9874", b"9873"]):
             env["check_memory"]()
             env["check_memory"]()
-            with self.assertRaisesRegex(RuntimeError, "RAM 52224 MiB.*VRAM 8199 MiB.*short 1 MiB"):
+            with self.assertRaisesRegex(RuntimeError, "RAM 52224 MiB.*VRAM 9873 MiB.*short 1 MiB"):
                 env["check_memory"]()
 
     def test_restore(self):
         states = iter(["inactive", "active", "active", "inactive", "inactive"])
         with patch.dict(env, state=lambda name: next(states)), \
-             patch("subprocess.check_output", side_effect=[b"", "Active model    None", "", b"9000", b"8000"]), \
+             patch("subprocess.check_output", side_effect=[b"", "Active model    None", "", b"10000", b"8000"]), \
              patch.object(Path, "read_text", return_value="MemAvailable: 53477376 kB"), \
              patch("subprocess.run") as run, patch("urllib.request.urlopen") as url, \
              patch("json.load", return_value={"data": [{"id": "Qwen4-35B-A3B-GSQ-RCO-IQ2_S"}]}):

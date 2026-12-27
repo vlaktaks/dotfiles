@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed
+- Strata Nano now uses 256K in the optional installer and OpenCode, with a 9874 MiB free VRAM startup check. Rerun `python3 install/strata/setup.py` while both engines are stopped.
+
 ### Fixed
 - **Magnitude Qwen4 no longer silently falls back to another loaded model** (`install/magnitude.sh`, `.config/opencode/opencode.json`): `providers.magnitude` now uses OpenCode V2 config with `modelID` set to the full Magnitude ID `hf:ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf` while keeping the visible name `Magnitude Qwen4 35B-A3B (IQ2_S, local)`. Removed the hardcoded loopback `apiKey` (loopback needs none). Verified Qwen4 loading with shard/ngram/projector/DFlash2 drafter, inference, usage DB and logs. The 512K (524,288-token) window loaded and stayed ready; filled synthetic prompts of 32,164 / 64,096 / 128,050 / 256,049 / 500,051 tokens (up to ~95% of the ceiling) each found all five spread markers in the correct order with `finish_reason: stop` and no OOM or truncation (a 15,211-token prompt also passed; no full 512K-token fill was forced). New Magnitude configs default `autoDownloadUpdates: false` and are created/written with mode 0600 (including the LAN-key opt-in path); `verify.sh` accepts V2 `providers.magnitude`, checks the full modelID, and warns when `autoDownloadUpdates` is true. The live `~/.magnitude/config.json` was also set to `autoDownloadUpdates: false` and 0600. Removed the misleading `MAG_VERSION_PIN=0.3.7`; installer, manifest note and README now state that the reviewed installer script is hash-pinned but fetches the latest cryptographically verified Magnitude release (no application version pin). Documented that loopback needs no API key per official docs (any local process can call it; keep the 127.0.0.1 binding) while LAN `network.apiKey` auth remains required when enabled.
 

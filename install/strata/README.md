@@ -66,7 +66,35 @@ The local service uses offline mode, loopback, a private API key and
 and the OpenCode backup private. No remote images or server-side MCP.
 Text-only, no DMTP-5 or projector downloads. No auto-update.
 
-## Measurements and limits
+## 256K profile (2026-12-27)
+
+Stop both idle engines before upgrading. Setup migrates managed 128K files
+and keeps private backups. OpenCode allows up to 16384 output tokens within
+262144 total. The helper checks one serving slot, 40 GiB available RAM
+and 9874 MiB free VRAM (lowest successful start at 8 GiB). Close GPU-heavy
+apps if needed. Additional GPU use after startup can still exhaust memory.
+
+Streaming at temperature zero, 512 output cap, synthetic event logs with
+three recovery codes at 2%, 50% and 98%, then reverse the requested order:
+
+| Context / budget | Input | Prefill t/s | Decode t/s | First token s | Repeat s | Min free GPU MiB |
+|---|---:|---:|---:|---:|---:|---:|
+|128K / 8|129205|2138|79.8|60.64|1.36|2092|
+|256K / 8|259636|1646–1728|74.5–77.3|150.64–158.05|1.81–1.90|825|
+|256K / 8 installed service|259636|1713.8|79.1|151.84|1.77|749|
+|256K / 7|259636|970|67.5|267.91|2.47|1949|
+
+All completed pairs retrieved every code. The 256K repeats reused 258048
+tokens. A 7.5 GiB run stopped during load under memory pressure. At 512K
+the first request left 114 MiB free, triggering the 700 MiB abort guard.
+1M was skipped. The guard only ran during testing.
+
+For upgrade rollback after stopping idle Strata, restore `nano.json.before-256k`
+and `local-model.before-256k` from `~/.local/share/strata` to `nano.json`
+and `~/.local/bin/local-model` respectively. Restore the Strata provider
+from `opencode.before-256k.json` in the same backup directory.
+
+## Historical 128K measurements and limits
 
 The original measurements below used automatic VRAM sizing. The updated
 128K profile uses NCX `--vram-gib 8`, which reduces GPU expert cache
@@ -115,7 +143,7 @@ windows at 20% memory PSI or 32 MiB/s aggregate swap; during generation
 3 s at 10% or 16 MiB/s. Require two consecutive disjoint breaches.
 The temporary benchmark monitor is not installed. Production uses the service
 limits (43 GiB cgroup memory, no cgroup swap) and preflight checks (40 GiB
-available RAM and 8200 MiB free VRAM). No kernel settings are changed.
+available RAM and 9874 MiB free VRAM for 256K). No kernel settings are changed.
 
 ## Temporary Cargo and makepkg builds
 

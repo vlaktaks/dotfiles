@@ -44,7 +44,7 @@ def create(path, data, mode=0o600, previous=None):
             raise SystemExit(f"Unsafe permissions: {path}")
         old = path.read_bytes()
         if previous is not None and old == previous and old != data:
-            create(root / (path.name + ".before-auto"), old, mode)
+            create(root / (path.name + ".before-256k"), old, mode)
             with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
                 tmp.write(data)
                 os.fchmod(tmp.fileno(), mode)
@@ -66,8 +66,12 @@ if config.get("model") not in ("magnitude/qwen4-35b-a3b:iq2s", "strata/" + mid):
 provider = {"name": "Strata (local)", "package": "@opencode/ai/providers/openai-compatible",
             "settings": {"baseURL": "http://127.0.0.1:8081/v1", "apiKey": "{file:~/.local/share/strata/nano.key}"},
             "models": {mid: {"name": "Mistral 5 Nano 95B (IQ2_XXS, 128K)", "limit": {"context": 131072, "output": 16384}, "modelID": mid}}}
-if config["providers"].setdefault("strata", provider) != provider:
+existing = config["providers"].get("strata")
+managed_128k = existing == provider
+provider["models"][mid].update(name="Mistral 5 Nano 95B (IQ2_XXS, 256K)", limit={"context": 262144, "output": 16384})
+if "strata" in config["providers"] and not managed_128k and existing != provider:
     raise SystemExit("Existing Strata provider differs.")
+config["providers"]["strata"] = provider
 for folder, archive, sha in [
     ("control", "strata-control-0.1.96-linux-x86_64.tar.gz", "44ed657d2937d18c30d934616429eb80455b0022ce7f9cb01dc7719a65bfdc88"),
     ("cuda13", "strata-nemochonk-0.1.96-linux-x86_64-cuda-cuda13.tar.gz", "c37467ac11654083f82c10183945128e0c2c4d12ed39cd00698f7277f2c62441")
@@ -102,20 +106,27 @@ profile = dict(arch="nemochonk", model=path, model_name=mid, ctx=131072, mtp=Fal
                args=["--model", path, "--ctx", "131072"], api_key=key.read_text())
 old_profile = json.dumps(profile).encode()
 profile["user_args"] = ["--vram-gib", "8"]
+if (root / "nano.json").is_file() and (root / "nano.json").read_bytes() != old_profile:
+    old_profile = json.dumps(profile).encode()
+profile["ctx"] = 262144
+profile["args"][-1] = str(profile["ctx"])
 create(root / "nano.json", json.dumps(profile).encode(), previous=old_profile)
 create(units / "strata-nano.service", (here / "strata-nano.service").read_bytes())
 create(units / "magnitude.service.d/lock.conf", (here / "lock.conf").read_bytes())
 helper = home / ".local/bin/local-model"
 old = helper.read_bytes() if helper.is_file() else b""
-if hashlib.sha256(old).hexdigest() != "7fde2518693242f045ceb8c33ef5e40f7141ec4ff7ff40b570f08e5ce518710f":
+if hashlib.sha256(old).hexdigest() not in {
+    "7fde2518693242f045ceb8c33ef5e40f7141ec4ff7ff40b570f08e5ce518710f",
+    "a72a5ee1ffd38a37961cd21dfdfb02a1fcd2debe79ae0749374643d8bc3d52bb",
+}:
     old = None
 create(helper, (here / "local-model").read_bytes(), 0o700, previous=old)
 create(oc.parent / "plugins/local-inference-switch/index.ts", (here / "index.ts").read_bytes())
 if oc.read_bytes() != original:
     raise SystemExit("OpenCode configuration changed; retry.")
-if "strata" not in json.loads(original)["providers"]:
-    create(root / "opencode.before-strata.json", original)
-    config["model"] = "strata/" + mid  # Mistral 5 Nano becomes the default on setup
+config["model"] = "strata/" + mid
+if config != json.loads(original):
+    create(root / ("opencode.before-strata.json" if existing is None else "opencode.before-256k.json"), original)
     with tempfile.NamedTemporaryFile(dir=oc.parent, delete=False) as tmp:
         tmp.write((json.dumps(config, indent=2) + "\n").encode())
     os.replace(tmp.name, oc)
