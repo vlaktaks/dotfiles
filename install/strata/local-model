@@ -28,10 +28,10 @@ def status():
 def check_memory():
     mem = int(Path("/proc/meminfo").read_text().split("MemAvailable:")[1].split()[0]) // 1024
     gpu = int(sp.check_output(["nvidia-smi", "-i", "0", "--query-gpu=memory.free", "--format=csv,noheader,nounits"]))
-    if mem < 40960 or gpu < 8200:
+    if mem < 40960 or gpu < 9874:
         raise RuntimeError(
             f"Available RAM {mem} MiB; required 40960 MiB; short {max(0, 40960-mem)} MiB. "
-            f"Free VRAM {gpu} MiB; required 8200 MiB; short {max(0, 8200-gpu)} MiB."
+            f"Free VRAM {gpu} MiB; required 9874 MiB; short {max(0, 9874-gpu)} MiB."
         )
 
 
@@ -83,7 +83,7 @@ def start(target):
                 break
             try:
                 data = status()
-                if data["loaded"] and data["context"]["max_positions"] == 131072:
+                if data["loaded"] and data["context"]["max_positions"] == 262144 and data["concurrency"]["serving"] == 1:
                     return
             except OSError:
                 pass
