@@ -37,34 +37,7 @@
       "settings": {
         "baseURL": "http://127.0.0.1:11434/v1"
       },
-      "models": {
-        "qwen3.8:27b-q4_K_M-128k": {
-          "name": "Qwen3.8 27B Q4_K_M (local, 128K)",
-          "limit": {
-            "context": 131072,
-            "output": 16384
-          },
-          "capabilities": {
-            "reasoning": {
-              "supported": true,
-              "toggle": true,
-              "effort": [
-                "low",
-                "medium",
-                "xhigh"
-              ]
-            }
-          },
-          "variants": [
-            {
-              "id": "none",
-              "settings": {
-                "reasoningEffort": "none"
-              }
-            }
-          ]
-        }
-      }
+      "models": {}
     },
     "magnitude": {
       "name": "Magnitude",

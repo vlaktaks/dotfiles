@@ -39,7 +39,7 @@ fi
 MAG_CONF="$HOME/.magnitude/config.json"
 if [[ ! -f "$MAG_CONF" ]]; then
   mkdir -p "$HOME/.magnitude"
-  printf '{\n  "autoDownloadUpdates": false\n}\n' > "$MAG_CONF"
+  printf '{\n  "autoDownloadUpdates": false,\n  "modelIdleTimeoutMinutes": 2\n}\n' > "$MAG_CONF"
   chmod 600 "$MAG_CONF"
   ok "Created default Magnitude config: $MAG_CONF"
 else
