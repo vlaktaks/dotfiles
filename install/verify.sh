@@ -249,25 +249,7 @@ if have_cmd systemctl; then
     || warnmsg "running ollama.service env does not yet include the Q8_0 inference settings (restart required)"
 fi
 if have_cmd curl && curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
-  tags="$(curl -fsS http://127.0.0.1:11434/api/tags 2>/dev/null)"
-  printf '%s' "$tags" | grep -q '"inkling-2-mini:16k"' && pass "tag inkling-2-mini:16k present" || warnmsg "tag inkling-2-mini:16k missing"
-  show16="$(curl -fsS http://127.0.0.1:11434/api/show -d '{"model":"inkling-2-mini:16k"}' 2>/dev/null || true)"
-  if printf '%s' "$show16" | grep -q 'num_ctx[[:space:]]*16384'; then
-    pass "inkling-2-mini:16k num_ctx=16384"
-  else
-    warnmsg "inkling-2-mini:16k num_ctx not 16384 (show: ${show16:0:120})"
-  fi
-  if printf '%s' "$tags" | grep -q '"qwen3.8:27b-q8_0-128k"'; then
-    showq="$(curl -fsS http://127.0.0.1:11434/api/show -d '{"model":"qwen3.8:27b-q8_0-128k"}' 2>/dev/null || true)"
-    if printf '%s' "$showq" | grep -q 'Q8_0' && printf '%s' "$showq" | grep -q 'num_ctx[[:space:]]*131072'; then
-      pass "tag qwen3.8:27b-q8_0-128k is Q8_0 with num_ctx=131072"
-    else
-      warnmsg "qwen3.8:27b-q8_0-128k present but quantization/num_ctx not verified"
-    fi
-  else
-    warnmsg "qwen3.8:27b-q8_0-128k not pulled (optional, workstation only)"
-  fi
-  printf '%s' "$tags" | grep -q '"qwen3.8:27b"' && warnmsg "leftover qwen3.8:27b tag still installed (not the Q8_0 model)"
+  pass "Ollama API reachable (models optional)"
 else
   warnmsg "ollama model tags not verifiable (server unreachable)"
 fi

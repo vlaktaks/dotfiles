@@ -4,7 +4,7 @@ Personal Omarchy/Arch Linux dotfiles managed for reproducible setup (contents of
 
 - **Ponytail** (lazy/scope-disciplined coding plugin + bundled skills/commands)
 - **OmniRoute** (AI gateway/provider integration for OpenCode)
-- **Ollama** (local model server: NVIDIA CUDA, localhost-only API, systemd startup, model-specific context tags)
+- **Ollama** (local model server: NVIDIA CUDA, localhost-only API, systemd startup)
 - **Graphify** (knowledge-graph skill/integration)
 - **Linux-Security-Check** (read-only Linux security, malware, Omarchy plugin, supply-chain, update, and privacy audits)
 - **Addy Osmani agent skills** (complete upstream `skills/` collection, installed globally for OpenCode)
@@ -175,14 +175,9 @@ Managed via `./install/install.sh` (idempotent, non-destructive merge of existin
 - **Service:** system unit (`/etc/systemd/system/ollama.service` or the package-shipped unit) plus `install/ollama/override.conf`. The API stays bound to `127.0.0.1:11434` (do not set `OLLAMA_HOST`). The installer enables the service when possible and does not restart it.
 - **Drop-in (official env vars, Ollama 0.40.18):** `OLLAMA_CONTEXT_LENGTH=32768` remains the global default so models without their own `num_ctx` stay small. `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0` (global; FAQ requires Flash Attention for quantized KV cache), and `OLLAMA_NUM_PARALLEL=1` (parallel slots multiply context memory). GPU/CPU split is left to Ollama; `num_gpu` is not set.
 - **Precedence:** a request `options.num_ctx` beats Modelfile `PARAMETER num_ctx`, which beats `OLLAMA_CONTEXT_LENGTH`. OpenCode does not send `num_ctx`, so the Modelfile value is what a tag actually loads.
-- **Model-specific context:** `inkling-2-mini:16k` pins Inkling 2 Mini to 16384 tokens. `qwen3.8:27b-q8_0-128k` is created from `sources/ollama/qwen3.8-27b-q8_0-128k.Modelfile` (`FROM qwen3.8:27b-q8_0` / `PARAMETER num_ctx 131072`) and shares the registry blobs. The old `qwen3.8:27b` tag is Q4_K_M, not Q8_0; do not treat it as the Q8 model.
-- **Model downloads are optional and manual.** The installer never downloads or deletes weights, and the 27B model is not a Raspberry Pi dependency:
-  - `ollama pull inkling-2-mini`, then re-run `./install/install.sh` (creates `inkling-2-mini:16k`) — or `ollama create inkling-2-mini:16k -f -` with `FROM inkling-2-mini:latest` and `PARAMETER num_ctx 16384`
-  - Workstation only: `ollama pull qwen3.8:27b-q8_0` (~30 GB), then re-run the installer or `ollama create qwen3.8:27b-q8_0-128k -f sources/ollama/qwen3.8-27b-q8_0-128k.Modelfile`
-  - After the Q8_0 tag is verified: `ollama rm qwen3.8:27b` removes the old Q4 tag. Do not remove Inkling or other models.
-- **OpenCode:** native discovery still lists every local completion model as `ollama/*`. The managed config adds a V2 `providers.ollama` limit of 131072/16384 for `qwen3.8:27b-q8_0-128k` only (no custom package, so Inkling and other local models stay) and disables the base `qwen3.8:27b-q8_0` tag so its 256K trained context is not offered. The deprecated `provider` key is not used for this entry. The installer sets the live default model to the 128k tag only when that tag is installed and the current default is unset or `ollama/qwen3.8:27b`.
+- **Models:** optional. The installer leaves the library and OpenCode default unchanged. `ollama list` may be empty. OpenCode retains the local provider for future discovery. Remove any obsolete model entries from `providers.ollama.models` in existing configs; the installer preserves user-defined models.
 - **Apply the drop-in (sudo):** `sudo mkdir -p /etc/systemd/system/ollama.service.d && sudo cp install/ollama/override.conf /etc/systemd/system/ollama.service.d/override.conf && sudo systemctl daemon-reload && sudo systemctl restart ollama`
-- **Rollback:** restore the previous drop-in (32k only), `ollama rm qwen3.8:27b-q8_0-128k`, and set `model` back in `~/.config/opencode/opencode.json`. Weights of the base tag remain until `ollama rm qwen3.8:27b-q8_0`.
+- **Rollback:** restore your previous drop-in, reload systemd and restart Ollama.
 
 #### Magnitude
 
@@ -258,7 +253,7 @@ Check whether my microphone is being used or sending information somewhere.
 │   ├── omniroute.sh             # OmniRoute install/config/service template
 │   ├── graphify.sh              # Graphify skill/CLI setup
 │   ├── agent-skills.sh          # completeness checks for Addy Osmani skills
-│   ├── ollama.sh                # Ollama install verification + context tag setup
+│   ├── ollama.sh                # Ollama install verification
 │   ├── ollama/override.conf     # systemd drop-in (32k default, FA, Q8 KV, parallel 1)
 │   ├── gitleaks.sh              # pinned Gitleaks install (SHA-256) + Git hooks setup
 │   ├── secret-scan.sh           # working tree/staged/history secret scan wrapper
@@ -476,7 +471,7 @@ For email: connect `email-mcp` in `/mcps`, then try "Show my 10 newest emails." 
   - **Ponytail (OpenCode CLI session, disposable project):** `opencode run --standalone` successfully loaded/executed `ponytail-help`, `ponytail`, `/ponytail lite`, `/ponytail-debt` (scanned/produced ledger), `/ponytail-gain`, `/ponytail ultra`, and `/ponytail off` with expected behavior/responses. `/ponytail-review` and `/ponytail-audit` were not explicitly exercised in this pass.
   - **Graphify (disposable corpus):** `graphify update` on a code-only temp corpus (no LLM key required) produced `graphify-out/graph.json`, `graph.html`, and `GRAPH_REPORT.md` (8 nodes, 10 edges); `graphify query` and `graphify explain` returned results referencing test-corpus entities. Temp artifacts were removed.
   - **Linux-Security-Check (OpenCode CLI, read-only):** `opencode run --standalone` loaded the skill by exact ID `linux-security-check` and completed a user-systemd/basic-posture audit with evidence and explicit limitations; no system changes were made. It reported a WARNING for the local OmniRoute listener bound to `0.0.0.0:20128` (firewall/auth unverified), which remains unremediated.
-  - **Ollama (local, NVIDIA RTX 5070 12227 MiB, 62 GiB RAM, Ryzen 7 5700X):** single install `/usr/bin/ollama` v0.40.18, API on `127.0.0.1:11434` only. The old `qwen3.8:27b` tag was Q4_K_M (17 GB) and has been removed on this machine. `qwen3.8:27b-q8_0` is Q8_0 (registry id `8f5fb6b71ea0`, 29 GB, qwen35, 27.3B). Tag `qwen3.8:27b-q8_0-128k` shares those blobs and sets `num_ctx 131072`. Drop-in verified in the running service: Flash Attention on, KV cache `q8_0`, `OLLAMA_NUM_PARALLEL=1`, global context still 32768. At 128K the runner put 14 of 65 layers on the GPU (74% CPU / 26% GPU, ~34 GB resident) and allocated Q8_0 KV cache as 3264 MiB CPU + 1088 MiB GPU. Real prompt fills, not a short prompt with a large limit: 15841/16384 at 280 prefill and 3.3 gen tok/s; 32593/32768 at 264 and 3.2; 55425/65536 at 251 and 2.9; 111505 tokens inside a 131072 window with no request `num_ctx` at 233 prefill and 2.5 gen tok/s (load ~6 s). A second fill in the same window processed 120225 tokens and still returned the planted digit. Swap stayed at 0. No OOM. These are measurements on this machine, not a guarantee for 64 GB RAM plus 12 GB VRAM in general. A 16384-token generation was not run (about 2.5 tok/s).
+  - **Ollama:** optional local API on `127.0.0.1:11434`. Verify with `ollama list`.
   - **Email MCP (Outlook):** `email-mcp selfcheck` passes (hard gates for send/move/bulk-cap/permanent-delete, Outlook-only tool schemas, date/address/HTML builders, a mocked Microsoft Graph backend covering list/search/read/thread/draft/reply/send/move/permanent-delete, and OAuth token refresh/expiry logic — all offline); a raw MCP stdio handshake verified `initialize`, `tools/list` (11 tools) and gate rejections (`send_draft` without `confirm:true`, `delete_permanently` with a wrong confirmation); config merge for `mcp.servers`/`permissions` is non-destructive and idempotent (tested on temp fixtures). Live mailbox tests were **not** performed (see below). Proton Mail support was **removed** after evaluation (Bridge requires a paid Proton plan); see the CHANGELOG.
 - **Configured but not fully runtime-verified:** Ponytail behavior in an interactive OpenCode TUI session and explicit `/ponytail-review`/`/ponytail-audit` runs; OmniRoute authenticated model discovery (`/v1/models` with valid key), `auto`/catalog correctness for configured providers, chat completions, and OpenCode provider connectivity against a fully configured gateway.
 - **Email MCP manual/authenticated steps (not yet done):** live read/write mailbox tests against the signed-in Outlook account (read login completed: `Mail.Read` + identity scopes; write scopes `Mail.ReadWrite Mail.Send` require one opt-in `email-mcp login outlook --write` consent). Until live tests run, the integration is mock/configuration-validated only.
@@ -489,8 +484,7 @@ For email: connect `email-mcp` in `/mcps`, then try "Show my 10 newest emails." 
 - **Plugin/commands not visible:** restart OpenCode, ensure `plugins` includes `@dietrichgebert/ponytail` in `~/.config/opencode/opencode.json`, and verify the package is installed/resolvable.
 - **`graphify` command missing:** install via `uv tool install graphifyy` (recommended on externally managed Python) or pipx/pip, ensure it is on `PATH`, then restart shell/OpenCode.
 - **OmniRoute not reachable:** start the service (`systemctl --user start omniroute`), check `journalctl --user -u omniroute`, confirm port/base URL, and configure credentials if required.
-- **Ollama CUDA out-of-memory:** a vision model with too large a context does not fit in 12 GB. Use `inkling-2-mini:16k`. Do not load two large models at once, and do not raise the global `OLLAMA_CONTEXT_LENGTH` above 32768 to "fix" the 27B tag — that tag carries its own `num_ctx`. If `qwen3.8:27b-q8_0-128k` swaps or OOMs, lower `PARAMETER num_ctx` in the Modelfile and the OpenCode `limit.context` together. Do not switch the weight quantization off Q8_0.
-- **Ollama tag missing / model not pulled:** run `ollama pull <model>` first (large download, optional), then re-run `./install/install.sh`. Verify with `ollama list` and `ollama show qwen3.8:27b-q8_0-128k` (`quantization Q8_0`, `num_ctx 131072`).
+- **Ollama CUDA out-of-memory:** reduce context size and avoid simultaneous model loads.
 - **Q8_0 settings not active after editing the drop-in:** `systemctl show ollama -p Environment` must list `OLLAMA_FLASH_ATTENTION=1` and `OLLAMA_KV_CACHE_TYPE=q8_0`. If not, `sudo systemctl daemon-reload && sudo systemctl restart ollama`. Confirm the listener is still `127.0.0.1:11434` only.
 - **Skill not discovered:** ensure `~/.config/opencode/skills/<name>/SKILL.md` exists and is readable (symlink target present).
 - **Email tools not visible in OpenCode:** connect the `email-mcp` server in `/mcps` (it is intentionally disabled by default). `email-mcp status` shows account state.
@@ -515,6 +509,6 @@ For email: connect `email-mcp` in `/mcps`, then try "Show my 10 newest emails." 
 3. `cd ~/.dotfiles && ./install/install.sh`
 4. Recreate private credentials/env files (never stored in git), then start/enable OmniRoute if desired.
    - Email: `email-mcp login outlook` (Azure app registration + device code, see the email doc); add `--write` for draft/send/move/delete scopes.
-5. Optional local models (large downloads, not required on a Raspberry Pi): install Ollama with one method (see the Ollama section), then `ollama pull inkling-2-mini` and, on a workstation with enough RAM, `ollama pull qwen3.8:27b-q8_0`. Re-run `./install/install.sh` to create the context tags. Apply `install/ollama/override.conf` with sudo and restart Ollama.
+5. Optional: configure Ollama as described above. No model downloads are required.
 
 This restores the managed OpenCode setup, skills, and integrations without manually copying files or guessing destinations.
