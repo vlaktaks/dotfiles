@@ -193,11 +193,16 @@ To apply just this configuration from the repo root (Node 22+):
 `ollama/mimo-v2.6:agent128k` replaces the managed Qwen4 or Strata default.
 Check `opencode api get /api/model/default` and `ollama ps` during a new turn.
 The input limits reserve generation space before automatic compaction. The
-original tag assumes the 32768 service default below. Finish active requests
-and unload idle tags with `ollama stop TAG` before starting another heavy
-engine. Switch back from Strata with `local-model qwen` and wait for Magnitude
-idle unload before using MiMo. The engine switch plugin covers Strata and
-Magnitude only. Recheck VRAM after driver or model changes.
+original tag assumes the 32768 service default below. The optional [OpenCode switch](install/strata/README.md)
+coordinates all three local engines on the first request. Recheck VRAM after
+driver or model changes.
+
+**Offline CI:** `bash install/test-local-ai.sh` runs Node 22.13+ fixture tests,
+Python switch tests, JSON validation and ShellCheck (errors). GitHub Actions
+runs these without GPU, AI providers, secrets or downloads of weights. The
+separate Gitleaks workflow remains enabled. Hardware-only checks include real
+model loading, GPU memory, idle and busy switches, compaction, tool calling,
+vision, throughput, and reboot verification.
 
 Run `node --test install/ollama/test-mimo.mjs` offline for installer regression checks.
 Before changing a managed default, the helper saves a `.before-mimo.*` copy
@@ -222,7 +227,7 @@ created here. Keep the original tag. The installer never deletes models.
 
 - **Upstream:** https://github.com/magnitudedev/magnitude (Apache-2.0; pinned in `sources/manifests/upstream.json`; reviewed installer vendored at `sources/magnitude/install.sh`)
 - **Installation:** user-level CLI-only install into `~/.magnitude/` (`install/magnitude.sh` runs the reviewed, hash-pinned installer script from `sources/magnitude/install.sh`; that installer fetches the **latest stable release** from Magnitude's signed offer and verifies the publisher signature and SHA-256 itself. There is no pinned Magnitude application version. It needs no sudo and never overwrites an existing install).
-- **OpenCode provider integration:** adds a non-destructive `providers.magnitude` V2 entry in `~/.config/opencode/opencode.json` (OpenAI-compatible provider, base URL `http://127.0.0.1:10100/inference/v1`, no hardcoded API key because loopback needs none). Managed model: `magnitude/qwen4-35b-a3b:iq2s` (visible name `Magnitude Qwen4 35B-A3B (IQ2_S, local)`). Qwen4 maps via `modelID` to the full Magnitude ID `hf:ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf` (512K context / 32768 output; the 512K window loaded and filled prompts were verified up to 500,051 tokens, ~95% of the ceiling). Always send a full or loaded model ID: Magnitude can route an unknown ID to whichever model is currently loaded, so verify the response/log model ID when diagnosing fallbacks.
+- **OpenCode provider integration:** adds a non-destructive `providers.magnitude` V2 entry in `~/.config/opencode/opencode.json` (OpenAI-compatible provider, base URL `http://127.0.0.1:10100/inference/v1`, no hardcoded API key because loopback needs none). Managed models: `magnitude/nano-95b:iq2-xxs` (32K) and `magnitude/qwen4-35b-a3b:iq2s` (visible name `Magnitude Qwen4 35B-A3B (IQ2_S, local)`). Qwen4 maps via `modelID` to the full Magnitude ID `hf:ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf` (512K context / 32768 output; the 512K window loaded and filled prompts were verified up to 500,051 tokens, ~95% of the ceiling). Always send a full or loaded model ID: Magnitude can route an unknown ID to whichever model is currently loaded, so verify the response/log model ID when diagnosing fallbacks.
 - **Service:** creates `~/.config/systemd/user/magnitude.service` if missing; not auto-enabled. Opt in with `MAGNITUDE_ENABLE_SERVICE=1 ./install/install.sh`. To survive logout: `sudo loginctl enable-linger $USER`.
 - **Security posture:** loopback-only API by default. Magnitude's official docs require no API key on `127.0.0.1`; `network.apiKey` is only the key for external network access. Consequently any local process/user that can reach loopback can call the inference API without credentials; localhost binding is the boundary, not authentication. LAN access requires an explicit opt-in (`MAGNITUDE_NETWORK_KEY=<hex>` plus `MAGNITUDE_BIND`), binds one address, and requires the key as a Bearer token; `requireApiKey` remains enabled for network mode. Never put a real key in tracked config. Newly created Magnitude configs default to `autoDownloadUpdates: false` and mode 0600; existing configs are left as-is.
 - **Models are never downloaded by default** (opt in with `MAGNITUDE_PULL_MODEL=<model-id>`); Magnitude loads models on demand and unloads them after idle time.

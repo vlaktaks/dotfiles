@@ -7,6 +7,7 @@ import secrets
 import subprocess as sp
 import tarfile
 import tempfile
+from install_switch import install
 
 os.umask(0o077)
 here = Path(__file__).resolve().parent
@@ -111,15 +112,7 @@ profile["args"][-1] = str(profile["ctx"])
 create(root / "nano.json", json.dumps(profile).encode(), previous=old_profile)
 create(units / "strata-nano.service", (here / "strata-nano.service").read_bytes())
 create(units / "magnitude.service.d/lock.conf", (here / "lock.conf").read_bytes())
-helper = home / ".local/bin/local-model"
-old = helper.read_bytes() if helper.is_file() else b""
-if hashlib.sha256(old).hexdigest() not in {
-    "7fde2518693242f045ceb8c33ef5e40f7141ec4ff7ff40b570f08e5ce518710f",
-    "a72a5ee1ffd38a37961cd21dfdfb02a1fcd2debe79ae0749374643d8bc3d52bb",
-}:
-    old = None
-create(helper, (here / "local-model").read_bytes(), 0o700, previous=old)
-create(oc.parent / "plugins/local-inference-switch/index.ts", (here / "index.ts").read_bytes())
+install(home)
 if oc.read_bytes() != original:
     raise SystemExit("OpenCode configuration changed; retry.")
 if config != json.loads(original):

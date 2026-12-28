@@ -131,6 +131,11 @@ cat > "$TMP_MANAGED" <<'JSON'
         "baseURL": "__MAG_BASE_URL__/inference/v1"
       },
       "models": {
+        "nano-95b:iq2-xxs": {
+          "name": "Magnitude Mistral 5 Nano 95B (IQ2_XXS, 32K)",
+          "modelID": "hf:magnitudedev/NemoChonk-Nano-95B-A7B-Preview-GGUF/IQ2_XXS/NemoChonk-Nano-95B-A7B-Preview-IQ2_XXS.gguf",
+          "limit": { "context": 32768, "output": 16384 }
+        },
         "qwen4-35b-a3b:iq2s": {
           "name": "Magnitude Qwen4 35B-A3B (IQ2_S, local)",
           "modelID": "hf:ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf",

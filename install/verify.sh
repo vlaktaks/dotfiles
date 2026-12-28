@@ -314,6 +314,16 @@ elif grep -q '"model":[[:space:]]*"ollama/mimo-v2.6:agent' "$LIVE_OC/opencode.js
 fi
 
 # Native subagents (six managed agents, least-privilege permissions)
+if [[ -e "$LIVE_OC/plugins/local-inference-switch/index.ts" ]]; then
+  if [[ -x "$HOME/.local/bin/local-model" ]] &&
+    cmp -s "$REPO_ROOT/install/strata/local-model" "$HOME/.local/bin/local-model" &&
+    cmp -s "$REPO_ROOT/install/strata/index.ts" "$LIVE_OC/plugins/local-inference-switch/index.ts"; then
+    pass "OpenCode local switch matches installed helper"
+  else
+    warnmsg "Switch drift; review install/strata/install_switch.py before upgrading"
+  fi
+fi
+
 MANAGED_AGENTS="$MANAGED_OC/agents"
 AGENT_NAMES=(architect developer reviewer security tester researcher)
 if [[ -d "$MANAGED_AGENTS" ]]; then
