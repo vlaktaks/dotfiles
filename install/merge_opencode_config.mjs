@@ -48,6 +48,8 @@ if (!out.$schema && managed.$schema) out.$schema = managed.$schema;
 
 // Merge scalar managed keys only if missing (do not override existing explicit choices)
 for (const [k, v] of Object.entries(managed)) {
+  // Only mimo.mjs may select this default, after checking the local tags.
+  if (k === 'model' && v === 'ollama/mimo-v2.6:agent128k') continue;
   if (k === 'plugins' || k === 'provider' || k === 'plugin') continue;
   if (!(k in out)) out[k] = v;
 }

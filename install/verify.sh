@@ -303,21 +303,14 @@ if have_cmd node && [[ -f "$LIVE_OC/opencode.json" ]]; then
   } || warnmsg "OpenCode provider 'magnitude' missing or Qwen4 modelID incomplete in $LIVE_OC/opencode.json"
 fi
 
-# Default local model policy: Mistral when the Strata provider is configured, else Magnitude Qwen4
-if have_cmd node && [[ -f "$LIVE_OC/opencode.json" ]]; then
-  node - "$LIVE_OC/opencode.json" <<'NODE' >/tmp/dotfiles-verify-default-model.txt 2>/dev/null || true
-import fs from 'node:fs';
-const j = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-const hasStrata = !!(j.providers?.strata || j.provider?.strata);
-const wanted = hasStrata ? 'strata/mistral-5-nano-95b-iq2-xxs' : 'magnitude/qwen4-35b-a3b:iq2s';
-console.log(j.model === wanted ? 'ok' : `model=${j.model} wanted=${wanted}`);
-NODE
-  out="$(cat /tmp/dotfiles-verify-default-model.txt 2>/dev/null || true)"
-  if [[ "$out" == "ok" ]]; then
-    pass "OpenCode default model matches policy (Strata present ? Mistral : Magnitude Qwen4)"
+if have_cmd node && have_cmd ollama && OLLAMA_HOST=127.0.0.1:11434 ollama show mimo-v2.6:latest >/dev/null 2>&1; then
+  if node "$REPO_ROOT/install/ollama/mimo.mjs" --check "$LIVE_OC/opencode.json"; then
+    pass "MiMo profiles and default policy verified"
   else
-    warnmsg "OpenCode default model policy mismatch: ${out:-unreadable}"
+    warnmsg "Check MiMo tags, limits and default selection"
   fi
+elif grep -q '"model":[[:space:]]*"ollama/mimo-v2.6:agent' "$LIVE_OC/opencode.json"; then
+  warnmsg "MiMo selected but local source or verification tools unavailable"
 fi
 
 # Native subagents (six managed agents, least-privilege permissions)

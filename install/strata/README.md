@@ -2,8 +2,7 @@
 
 Tested on Omarchy x86-64, Ryzen 5700X, 62 GiB usable RAM, RTX 5070
 (12 GB, driver 620.85.02), Python 3.14, Magnitude 0.3.41 and OpenCode 2.6.7.
-Requires the managed Magnitude user service and Qwen4 IQ2_S or Mistral 5 Nano as the
-current default (setup makes Mistral the default),
+Requires the managed Magnitude user service,
 Python 3.12+, curl, systemd user manager, flock, ss and nvidia-smi.
 Allow 35 GB disk space. Run **only** on a compatible single-GPU machine.
 The regular dotfiles installer does not invoke this setup.
@@ -18,7 +17,7 @@ python3 install/strata/setup.py
 opencode models | grep -E 'strata/|magnitude/qwen4'
 ```
 
-Setup makes `strata/mistral-5-nano-95b-iq2-xxs` the default; send a message and the
+Select `strata/mistral-5-nano-95b-iq2-xxs`; send a message and the
 plugin loads Mistral automatically. Select `magnitude/qwen4-35b-a3b:iq2s` (524288
 tokens) in `/models` to switch back.
 The global OpenCode V2 plugin runs `local-model` before a POST to either
@@ -28,7 +27,7 @@ The hook waits up to 150 seconds for Magnitude idle unload; set its
 `modelIdleTimeoutMinutes` to 2 for this workflow. A busy Strata request
 blocks switching. Finish other local sessions before switching.
 Manual alternatives: `local-model mistral` or `local-model qwen`.
-Setup makes Mistral the default; Qwen4 remains the selectable fallback. Magnitude
+Setup preserves the OpenCode default. Magnitude
 remains enabled on login; Strata is on demand only (auto-loaded on the first Mistral
 request). No OmniRoute credentials are involved.
 

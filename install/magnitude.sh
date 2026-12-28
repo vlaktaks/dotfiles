@@ -131,14 +131,6 @@ cat > "$TMP_MANAGED" <<'JSON'
         "baseURL": "__MAG_BASE_URL__/inference/v1"
       },
       "models": {
-        "qwen3.5-4b:gguf:q4": {
-          "name": "Magnitude Qwen3.5 4B (local)",
-          "limit": { "context": 32768, "output": 8192 }
-        },
-        "qwen3.6-35b-a3b:gguf:q4": {
-          "name": "Magnitude Qwen3.6 35B-A3B (local)",
-          "limit": { "context": 32768, "output": 8192 }
-        },
         "qwen4-35b-a3b:iq2s": {
           "name": "Magnitude Qwen4 35B-A3B (IQ2_S, local)",
           "modelID": "hf:ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf",

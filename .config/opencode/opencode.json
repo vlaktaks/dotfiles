@@ -37,7 +37,36 @@
       "settings": {
         "baseURL": "http://127.0.0.1:11434/v1"
       },
-      "models": {}
+      "models": {
+        "mimo-v2.6:latest": {
+          "limit": {
+            "context": 32768,
+            "input": 32768,
+            "output": 16384
+          }
+        },
+        "mimo-v2.6:agent64k": {
+          "limit": {
+            "context": 65536,
+            "input": 49152,
+            "output": 16384
+          }
+        },
+        "mimo-v2.6:agent128k": {
+          "limit": {
+            "context": 131072,
+            "input": 114688,
+            "output": 16384
+          }
+        },
+        "mimo-v2.6:agent256k": {
+          "limit": {
+            "context": 262144,
+            "input": 245760,
+            "output": 16384
+          }
+        }
+      }
     },
     "magnitude": {
       "name": "Magnitude",
@@ -46,20 +75,6 @@
         "baseURL": "http://127.0.0.1:10100/inference/v1"
       },
       "models": {
-        "qwen3.5-4b:gguf:q4": {
-          "name": "Magnitude Qwen3.5 4B (local)",
-          "limit": {
-            "context": 262144,
-            "output": 16384
-          }
-        },
-        "qwen3.6-35b-a3b:gguf:q4": {
-          "name": "Magnitude Qwen3.6 35B-A3B (local)",
-          "limit": {
-            "context": 262144,
-            "output": 16384
-          }
-        },
         "qwen4-35b-a3b:iq2s": {
           "name": "Magnitude Qwen4 35B-A3B (IQ2_S, local)",
           "limit": {
@@ -154,5 +169,5 @@
       "effect": "ask"
     }
   ],
-  "model": "magnitude/qwen4-35b-a3b:iq2s"
+  "model": "ollama/mimo-v2.6:agent128k"
 }
