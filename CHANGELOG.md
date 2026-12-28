@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Extend the optional OpenCode switch to local MiMo profiles and both installed Magnitude models alongside Strata. Add offline regression checks for local AI configuration and switch safety.
+
 - Provision shared-layer MiMo 64K, 128K and 256K tags with 16K output; select 128K for managed defaults. Preserve this selection during Strata setup and narrow managed Magnitude entries to Qwen4.
 
 ### Changed

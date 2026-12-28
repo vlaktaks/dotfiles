@@ -22,15 +22,15 @@ class SwitchTests(unittest.TestCase):
         with patch.dict(env, state=lambda name: next(states)), \
              patch("subprocess.check_output", side_effect=[b"", "Active model    None", "", b"10000", b"8000"]), \
              patch.object(Path, "read_text", return_value="MemAvailable: 53477376 kB"), \
-             patch("subprocess.run") as run, patch("urllib.request.urlopen") as url, \
-             patch("json.load", return_value={"data": [{"id": "Qwen4-35B-A3B-GSQ-RCO-IQ2_S"}]}):
+             patch("subprocess.run") as run, patch.object(env["local"], "open") as url, \
+             patch("json.load", return_value={"data": [{"id": env["mag"]["qwen"][0]}]}):
             with self.assertRaisesRegex(SystemExit, "Restored magnitude"):
                 switch("strata-nano")
             url.assert_called_once()
             self.assertEqual(run.call_args_list, [
-                call(env["ctl"] + ["stop", "magnitude"], check=True),
-                call(env["ctl"] + ["stop", "strata-nano"], check=True),
-                call(env["ctl"] + ["start", "magnitude"], check=True)])
+                call(env["ctl"] + ["stop", "magnitude"], timeout=340, check=True),
+                call(env["ctl"] + ["stop", "strata-nano"], timeout=340, check=True),
+                call(env["ctl"] + ["start", "magnitude"], timeout=130, check=True)])
 
 
 if __name__ == "__main__":

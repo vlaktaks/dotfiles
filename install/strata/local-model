@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Serialize manual and OpenCode switches. Both services also hold the GPU lock."""
 import fcntl
+from contextlib import contextmanager
+import stat
+import select
 import json
 import os
 from pathlib import Path
@@ -10,24 +13,246 @@ import time
 import urllib.request as http
 
 home = Path.home()
-runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
 ctl = ["systemctl", "--user"]
+contexts = {"mimo-v2.6:latest": 32768, **{f"mimo-v2.6:agent{k}k": k * 1024 for k in (64, 128, 256)}}
+mag = {
+    "qwen": ("hf:ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf", 524288),
+    "nano": ("hf:magnitudedev/NemoChonk-Nano-95B-A7B-Preview-GGUF/IQ2_XXS/NemoChonk-Nano-95B-A7B-Preview-IQ2_XXS.gguf", 32768),
+}
+class NoRedirect(http.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+local = http.build_opener(http.ProxyHandler({}), NoRedirect())
+unloaded = ("Unloaded", "Stopped")
+
+
+@contextmanager
+def locked(automatic=False):
+    if runtime.is_symlink() or runtime.stat().st_uid != os.getuid() or runtime.stat().st_mode & 0o077:
+        raise RuntimeError("Unsafe runtime directory")
+    fd = os.open(runtime / "local-model-switch.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(fd, "r+") as lock:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
+            raise RuntimeError("Unsafe switch lock")
+        deadline = time.monotonic() + (200 if automatic else 0)
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)
+        yield lock
+
+
+def dispatch(target, automatic, release=False):
+    with locked(automatic) as lock:
+        if automatic and select.select([sys.stdin], [], [], 0)[0]:
+            raise RuntimeError("Request cancelled while waiting")
+        previous = lock.read(256).split()
+        if release:
+            if not previous or previous[0] != target:
+                return
+            if previous[0] in contexts:
+                models = ollama("ps")["models"]
+                if len(models) != 1 or models[0]["name"] != previous[0]:
+                    return
+                loaded("idle")
+            elif previous[0] in mag:
+                if state("magnitude") == "active":
+                    resident("idle", expected=previous[0])
+            elif previous[0] == "mistral" and state("strata-nano") == "active":
+                switch("magnitude")
+            lock.seek(0)
+            lock.truncate()
+            return
+        prepare(target)
+        if automatic:
+            lock.seek(0)
+            lock.write(target)
+            lock.truncate()
+            lock.flush()
+            # The plugin closes stdin on HTTP headers, cancellation or error.
+            print("ready", flush=True)
+            sys.stdin.read(1)
+
+
+def idle(port):
+    deadline = time.monotonic() + (12 if str(port) == "10100" else 0)
+    while True:
+        try:
+            return check_idle(port)
+        except RuntimeError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.5)
+
+
+def check_idle(port):
+    sockets = sp.check_output(["ss", "-Htn", "state", "established", "sport = :" + str(port)], timeout=4)
+    if not sockets:
+        return
+    if str(port) == "10100":
+        # The Magnitude supervisor keeps its own control connection open.
+        pid = sp.check_output(ctl + ["show", "magnitude", "-p", "MainPID", "--value"], timeout=4).strip()
+        clients = sp.check_output(["ss", "-Htnp", "state", "established", "dport = :10100"], timeout=4)
+        supervisor = {line.split()[2] for line in clients.splitlines() if b"pid=" + pid + b"," in line}
+        if all(line.split()[:2] == [b"0", b"0"] and line.split()[3] in supervisor for line in sockets.splitlines()):
+            return
+    # OpenCode keeps an Ollama discovery connection open even between turns.
+    if port != 11434 or any(line.split()[:2] != [b"0", b"0"] for line in sockets.splitlines()):
+        raise RuntimeError(f"Local endpoint {port} busy; retry after connections close")
+    runners = []
+    for pid in Path("/sys/fs/cgroup/system.slice/ollama.service/cgroup.procs").read_text().split():
+        args = Path(f"/proc/{pid}/cmdline").read_bytes().decode().split("\0")
+        if args[0].endswith("/llama-server") and "--port" in args and "--host" in args:
+            if args[args.index("--host") + 1] == "127.0.0.1":
+                runners.append(int(args[args.index("--port") + 1]))
+    if len(runners) != 1:
+        raise RuntimeError("Cannot establish Ollama runner idle state")
+    with local.open(f"http://127.0.0.1:{runners[0]}/slots", timeout=3) as response:
+        slots = json.load(response)
+    if not slots or any(slot["is_processing"] is not False for slot in slots):
+        raise RuntimeError("Ollama inference busy")
+
+
+def wait_for(probe, seconds, message):
+    deadline = time.monotonic() + seconds
+    while not probe():
+        if time.monotonic() >= deadline:
+            raise RuntimeError(message)
+        time.sleep(0.5)
+
+
+def ollama(path, body=None):
+    url = "http://127.0.0.1:11434/api/" + path
+    with local.open(url, json.dumps(body).encode() if body else None, timeout=90 if body else 4) as r:
+        return json.load(r)
+
+
+def loaded(target):
+    models = ollama("ps")["models"]
+    if not models:
+        return False
+    if len(models) != 1 or models[0]["name"] not in contexts:
+        raise RuntimeError("Unmanaged Ollama workload; finish it before switching")
+    model = models[0]
+    if model["name"] == target:
+        if model["context_length"] != contexts[target]:
+            raise RuntimeError("Unexpected Ollama context; inspect ollama ps")
+        return True
+    idle(11434)
+    ollama("generate", {"model": model["name"], "keep_alive": 0, "stream": False})
+    wait_for(lambda: not ollama("ps")["models"], 20, "Ollama did not unload")
+    return False
+
+
+def magnitude(*args):
+    return json.loads(sp.check_output([home / ".magnitude/bin/magnitude", "models", *args, "--json"], timeout=15))
+
+
+def resident(target, expected=None):
+    models = magnitude("list")
+    if models["initializing"]:
+        raise RuntimeError("Magnitude initializing; retry later")
+    active = [m for m in models["models"] if m["acquisitionState"]["residencyState"]["_tag"] not in unloaded]
+    if len(active) > 1:
+        raise RuntimeError("Multiple Magnitude models active; inspect before switching")
+    for model in active:
+        info = model["acquisitionState"]["residencyState"]
+        if info["_tag"] != "Ready":
+            raise RuntimeError("Magnitude transitioning; retry later")
+        name = next((k for k, (mid, _) in mag.items() if mid == model["modelId"]), None)
+        if not name:
+            raise RuntimeError("Unmanaged Magnitude workload")
+        if expected and name != expected:
+            return False
+        if name == target:
+            if info["allocation"]["contextWindowTokens"] != mag[name][1]:
+                raise RuntimeError("Unexpected Magnitude context")
+            return True
+        idle(10100)
+        magnitude("stop", model["modelId"])
+        wait_for(lambda: all(m["acquisitionState"]["residencyState"]["_tag"] in unloaded
+                             for m in magnitude("list")["models"]), 30, "Magnitude did not unload")
+    return False
+
+
+def prepare(target):
+    if target not in (*contexts, *mag, "mistral", "idle"):
+        raise ValueError("Unknown local model")
+    if target in contexts and target not in {m["name"] for m in ollama("tags")["models"]}:
+        raise RuntimeError("Missing local Ollama tag")
+    if loaded(target):
+        return
+    if state("magnitude") == "active" and resident(target):
+        return
+    if target == "mistral":
+        if state("strata-nano") != "active":
+            wait_for(memory_ready, 25, "Insufficient free RAM or VRAM")
+        switch("strata-nano")
+        return
+    if state("strata-nano") == "active":
+        idle(8081)
+        switch("magnitude")
+    if target == "idle":
+        return
+    wait_for(memory_ready, 25, "Insufficient free RAM or VRAM")
+    if target in contexts:
+        ollama("generate", {"model": target, "stream": False})
+        models = ollama("ps")["models"]
+        if len(models) != 1 or models[0]["name"] != target or models[0]["context_length"] != contexts[target]:
+            raise RuntimeError("Ollama failed to load requested profile")
+    else:
+        switch("magnitude")
+        mid, _ = mag[target]
+        magnitude("load", mid)
+        def ready():
+            return any(m["modelId"] == mid and m["acquisitionState"]["residencyState"]["_tag"] == "Ready"
+                       for m in magnitude("list")["models"])
+        wait_for(ready, 180, "Magnitude model did not become ready")
+        if not resident(target):
+            raise RuntimeError("Magnitude model changed during load")
+
+
+def memory_ready():
+    try:
+        check_memory()
+        report = Path("/proc/pressure/memory").read_text()
+        if "full avg10=" not in report:
+            raise ValueError("Missing full memory pressure information")
+        pressure = float(report.split("full avg10=")[1].split()[0])
+        if pressure >= 10:
+            return False
+        return True
+    except RuntimeError:
+        return False
 
 
 def state(unit):
-    return sp.check_output(ctl + ["show", "-p", "ActiveState", "--value", unit], text=True).strip()
+    return sp.check_output(ctl + ["show", "-p", "ActiveState", "--value", unit], timeout=5, text=True).strip()
 
 
 def status():
-    key = (home / ".local/share/strata/nano.key").read_text().strip()
+    path = home / ".local/share/strata/nano.key"
+    if path.is_symlink() or path.stat().st_mode & 0o077:
+        raise RuntimeError("Unsafe Strata key")
+    key = path.read_text().strip()
+    if len(key) != 64 or not key.isalnum():
+        raise RuntimeError("Invalid Strata key")
     req = http.Request("http://127.0.0.1:8081/v1/status", headers={"Authorization": "Bearer " + key})
-    with http.urlopen(req, timeout=3) as response:
+    with local.open(req, timeout=3) as response:
         return json.load(response)
 
 
 def check_memory():
     mem = int(Path("/proc/meminfo").read_text().split("MemAvailable:")[1].split()[0]) // 1024
-    gpu = int(sp.check_output(["nvidia-smi", "-i", "0", "--query-gpu=memory.free", "--format=csv,noheader,nounits"]))
+    gpu = int(sp.check_output(["nvidia-smi", "-i", "0", "--query-gpu=memory.free", "--format=csv,noheader,nounits"], timeout=8))
     if mem < 40960 or gpu < 9874:
         raise RuntimeError(
             f"Available RAM {mem} MiB; required 40960 MiB; short {max(0, 40960-mem)} MiB. "
@@ -35,37 +260,30 @@ def check_memory():
         )
 
 
-def switch(target, automatic=False):
+def switch(target):
     other = "magnitude" if target == "strata-nano" else "strata-nano"
     if target == "strata-nano" and state(target) != "active":
-        if sp.check_output(["ss", "-Hltn", "sport = :8081"]):
+        if sp.check_output(["ss", "-Hltn", "sport = :8081"], timeout=4):
             sys.exit("Port 8081 is in use.")
     if state(other) not in ("inactive", "failed"):
         if state(other) != "active":
             sys.exit("Service transitioning; retry later.")
         port = "10100" if other == "magnitude" else "8081"
         if other == "magnitude":
-            deadline = time.monotonic() + (150 if automatic else 0)
-            while True:
-                info = sp.check_output([home / ".magnitude/bin/magnitude", "status"], text=True)
-                if "Active model    None" in info:
-                    break
-                if time.monotonic() >= deadline:
-                    sys.exit("Wait for Magnitude idle unload before switching.")
-                time.sleep(2)
+            info = sp.check_output([home / ".magnitude/bin/magnitude", "status"], text=True, timeout=10)
+            if "Active model    None" not in info:
+                sys.exit("Magnitude is busy.")
         elif status()["activity"]["in_flight"] != 0:
             sys.exit("Strata is busy.")
-        sockets = sp.check_output(["ss", "-Htn", "state", "established", "sport = :" + port], text=True)
-        if any(line.split()[:2] != ["0", "0"] for line in sockets.splitlines()):
-            sys.exit("Pending network data; retry after requests finish.")
+        idle(port)
         if target == "strata-nano":
             check_memory()
         try:
-            sp.run(ctl + ["stop", other], check=True)
+            sp.run(ctl + ["stop", other], timeout=340, check=True)
             start(target)
         except (Exception, KeyboardInterrupt) as failure:
             print(f"Switch failed: {failure}. Restoring {other}.", file=sys.stderr)
-            sp.run(ctl + ["stop", target], check=True)
+            sp.run(ctl + ["stop", target], timeout=340, check=True)
             start(other)
             sys.exit(f"Restored {other}.")
     else:
@@ -76,14 +294,15 @@ def start(target):
     if state(target) != "active":
         if target == "strata-nano":
             check_memory()
-        sp.run(ctl + ["start", target], check=True)
+        sp.run(ctl + ["start", target], timeout=130, check=True)
     if target == "strata-nano":
         for _ in range(120):
             if state(target) != "active":
                 break
             try:
                 data = status()
-                if data["loaded"] and data["context"]["max_positions"] == 262144 and data["concurrency"]["serving"] == 1:
+                if (data["loaded"] and data["model"] == "mistral-5-nano-95b-iq2-xxs"
+                        and data["context"]["max_positions"] == 262144 and data["concurrency"]["serving"] == 1):
                     return
             except OSError:
                 pass
@@ -91,8 +310,8 @@ def start(target):
         raise RuntimeError("Strata did not become ready. Check the service log.")
     for _ in range(30):
         try:
-            with http.urlopen("http://127.0.0.1:10100/inference/v1/models", timeout=2) as response:
-                if any("Qwen4-35B-A3B-GSQ-RCO-IQ2_S" in m["id"] for m in json.load(response)["data"]):
+            with local.open("http://127.0.0.1:10100/inference/v1/models", timeout=2) as response:
+                if any(m["id"] == mag["qwen"][0] for m in json.load(response)["data"]):
                     return
         except OSError:
             pass
@@ -101,13 +320,11 @@ def start(target):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] not in (["qwen"], ["mistral"]) or sys.argv[2:] not in ([], ["--auto"]):
-        sys.exit("Usage: local-model qwen|mistral [--auto]")
-    with (runtime / "local-model-switch.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX if "--auto" in sys.argv else fcntl.LOCK_EX | fcntl.LOCK_NB)
-            switch("magnitude" if sys.argv[1] == "qwen" else "strata-nano", "--auto" in sys.argv)
-        except BlockingIOError:
-            sys.exit("Another model switch is running.")
-        except (RuntimeError, OSError, sp.SubprocessError) as error:
-            sys.exit(str(error))
+    if len(sys.argv) < 2 or sys.argv[2:] not in ([], ["--lease"], ["--release"]):
+        sys.exit("Usage: local-model qwen|nano|mistral|idle|MiMo-tag [--lease|--release]")
+    try:
+        dispatch(sys.argv[1], "--lease" in sys.argv, "--release" in sys.argv)
+    except BlockingIOError:
+        sys.exit("Another local request holds the switch lock; retry later.")
+    except (RuntimeError, ValueError, KeyError, OSError, sp.SubprocessError) as error:
+        sys.exit(str(error))

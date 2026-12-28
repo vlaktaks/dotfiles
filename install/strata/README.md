@@ -20,19 +20,52 @@ opencode models | grep -E 'strata/|magnitude/qwen4'
 Select `strata/mistral-5-nano-95b-iq2-xxs`; send a message and the
 plugin loads Mistral automatically. Select `magnitude/qwen4-35b-a3b:iq2s` (524288
 tokens) in `/models` to switch back.
-The global OpenCode V2 plugin runs `local-model` before a POST to either
-local chat completions endpoint. No prompts, keys, model strings or user
-arguments are passed to the helper. Reload plugins if the session predates setup.
-The hook waits up to 150 seconds for Magnitude idle unload; set its
-`modelIdleTimeoutMinutes` to 2 for this workflow. A busy Strata request
-blocks switching. Finish other local sessions before switching.
-Manual alternatives: `local-model mistral` or `local-model qwen`.
-Setup preserves the OpenCode default. Magnitude
-remains enabled on login; Strata is on demand only (auto-loaded on the first Mistral
-request). No OmniRoute credentials are involved.
+### Three-engine switch
 
-The switch command serializes switches, refuses busy endpoints and checks
-Magnitude's automatic unload. Idle keep-alive sockets with empty queues are allowed.
+For an existing installation with local weights, run `python3 install/strata/install_switch.py`
+from the checkout. This only installs the helper and plugin. It refuses unknown
+versions and linked destinations. The OpenCode config merge adds the local
+`magnitude/nano-95b:iq2-xxs` alias; keep the full provider-side model IDs.
+Use `/reload` in OpenCode. The first chat request selects a model. The hook
+recognizes the exact local Ollama, Magnitude and Strata chat endpoints. It
+passes only a validated target to `~/.local/bin/local-model`, never the prompt
+or credentials. No additional listeners or persistent schedulers are required.
+
+Manual diagnostics: `local-model mimo-v2.6:agent128k`, `local-model qwen`,
+`local-model nano` (Magnitude 32K), `local-model mistral` (Strata 256K), or
+`local-model idle`. `ollama ps`, `~/.magnitude/bin/magnitude models list`,
+`systemctl --user is-active strata-nano`, `free -m` and `nvidia-smi` show state.
+The Ollama service stays available. A profile switch uses `keep_alive: 0`;
+Magnitude uses its own `models stop` and `models load`; Strata runs on demand.
+Startup checks require 40960 MiB available RAM and 9874 MiB free VRAM.
+The helper checks ten-second full memory pressure before new nonresident
+loads and waits up to 25 seconds for headroom. It cannot reserve future VRAM.
+If a switch fails, check those readings and the journal, finish external
+requests, then retry. Do not remove lock files to force a switch.
+
+Automatic calls queue for the per-user lock for up to 200 seconds. The
+plugin sends the local request with redirects disabled, holding the helper
+lock through response headers. A `finally` block closes the pipe on errors
+as well. Busy checks protect ongoing streams. Switching the last local session to a cloud
+model attempts to release its idle model. A busy release does not block cloud
+access. Other sessions and direct API clients can keep a model resident.
+
+### Tool troubleshooting
+
+Use the project root as the working directory. If relative paths lead to
+exploratory directory reads, specify an absolute path and an explicit stop
+condition. Inspect the tool result for permission rejection or a missing file.
+Do not grant extra directory access to fix a retry. The MiMo primary request
+hook omits tools on the next step after three consecutive identical single
+`read` calls with identical string results. Other models, compaction, tools
+and permissions are unchanged. Alternating calls can still repeat; for bounded
+jobs use an agent-specific `steps` limit. A denied read and repeated successful
+reads have both been observed. Neither alone proves a renderer defect.
+
+The helper locks switches and rejects busy endpoints. Ollama can have idle
+OpenCode discovery sockets: on this systemd installation, check the loopback
+llama-server slots before unloading. Unmanaged clients cannot participate in
+the switch lock, so avoid launching independent workloads during a switch.
 Both units take the same nonblocking runtime lock before starting their
 server. Use the command exclusively: direct engine launches bypass the lock.
 Do not submit work during a switch: new clients may see a disconnected
@@ -165,9 +198,10 @@ before cleanup. Never remove the OpenCode session directory wholesale.
 
 After requests finish, run `local-model qwen`. Move
 `~/.config/opencode/plugins/local-inference-switch` to a private backup
-outside the plugin directory and reload OpenCode. For upgrade rollback,
-restore `nano.json.before-auto` and `local-model.before-auto` from
-`~/.local/share/strata` to the profile and helper paths respectively.
+outside the plugin directory and reload OpenCode. For switch-only upgrade rollback, restore `local-model` (0700) and `index.ts`
+(0600) from `~/.local/share/strata/before-orchestration/` to `~/.local/bin/`
+and `~/.config/opencode/plugins/local-inference-switch/` respectively, and reload.
+The switch-only installer does not change `nano.json`.
 For complete removal, remove only the `strata`
 entry from `providers` in `~/.config/opencode/opencode.json`; compare with
 `~/.local/share/strata/opencode.before-strata.json` privately. Move the
